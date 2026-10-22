@@ -362,10 +362,14 @@ tr:last-child td{border-bottom:none}
 
     <div class="panel" style="margin-bottom:16px">
       <h3>Cargar costo / gasto de administración</h3>
-      <div class="mform" style="grid-template-columns:1.4fr 1.4fr .9fr 1fr auto 1fr auto">
+      <div class="mform" style="grid-template-columns:1.3fr 1fr 1.3fr .8fr 1fr auto 1fr auto">
         <div>
           <label class="fld">Concepto</label>
           <select id="aConcepto"></select>
+        </div>
+        <div>
+          <label class="fld">Comprobante</label>
+          <select id="aComprobante"></select>
         </div>
         <div>
           <label class="fld">Detalle</label>
@@ -402,7 +406,7 @@ tr:last-child td{border-bottom:none}
         <h3>Movimientos de administración — <span id="adminMes" style="text-transform:none;letter-spacing:0;color:var(--g2)"></span></h3>
         <div style="overflow-x:auto">
           <table>
-            <thead><tr><th>Día</th><th>Concepto</th><th>Detalle</th><th>Pago</th><th class="num">Entra</th><th class="num">Sale</th><th></th></tr></thead>
+            <thead><tr><th>Día</th><th>Concepto</th><th>Comprob.</th><th>Detalle</th><th>Pago</th><th class="num">Entra</th><th class="num">Sale</th><th></th></tr></thead>
             <tbody id="adminBody"></tbody>
           </table>
         </div>
@@ -436,6 +440,18 @@ tr:last-child td{border-bottom:none}
         <h3>Egresos por categoría (mes)</h3>
         <div id="mCat"></div>
       </div>
+    </div>
+
+    <div class="panel" style="margin-top:16px">
+      <h3>Compras por comprobante (mes) <span style="color:var(--g1);text-transform:none;letter-spacing:0;font-size:11px">· IVA crédito fiscal</span></h3>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>Comprobante</th><th class="num">Cant.</th><th class="num">Total</th><th class="num">Neto</th><th class="num">IVA 21%</th></tr></thead>
+          <tbody id="mComprob"></tbody>
+        </table>
+      </div>
+      <div class="arqline" style="margin-top:6px"><span>Crédito fiscal IVA del mes (Factura A)</span><b id="mIvaCredito" style="color:var(--magenta)">$0</b></div>
+      <div class="hint">El IVA se discrimina solo en Factura A (21% sobre el neto). Factura C, Presupuesto y el resto se toman sin IVA (neto = total). Se calcula sobre los gastos cargados en Administración.</div>
     </div>
 
     <div class="panel" style="margin-top:16px">
@@ -575,6 +591,9 @@ const DEFAULT_CATS = [
 ];
 const DEFAULT_PAYMENTS = ['Efectivo','Mercado Pago','Transf Bancaria','Uala','NX','Payway']; // idx0 = Efectivo (arqueo)
 const DEFAULT_CANALES = ['Web','Chat','Presencial','Llamada','Redes'];
+const COMPROBANTES = ['Sin comprobante','Factura A','Factura B','Factura C','Presupuesto','Ticket','Recibo'];
+const IVA_RATE = 0.21; // solo Factura A discrimina IVA 21%
+function compDiscriminaIVA(c){return c==='Factura A';}
 let CATS = DEFAULT_CATS.map(g=>({group:g.group,items:g.items.slice()}));
 let CAT_ITEMS = CATS.flatMap(g=>g.items);
 let PAYMENTS = DEFAULT_PAYMENTS.slice();
@@ -938,6 +957,17 @@ function renderMensual(){
     <tr><td>${cu.p}</td><td class="num pos">${cu.ing?money(cu.ing):'—'}</td>
     <td class="num neg">${cu.egr?money(cu.egr):'—'}</td><td class="num">${money(cu.saldo)}</td></tr>`).join('');
   renderCatBlock('mCat',m.cats,m.ventas,true);
+  // Compras por comprobante + IVA
+  const comp=calcComprobantes();
+  const orden=COMPROBANTES.filter(c=>comp[c]).concat(Object.keys(comp).filter(c=>!COMPROBANTES.includes(c)));
+  const filas=orden.filter(c=>comp[c]&&comp[c].total>0);
+  let totT=0,totN=0,totI=0;
+  const cb=document.getElementById('mComprob');
+  if(!filas.length){cb.innerHTML='<tr><td colspan="5" class="empty">Sin gastos cargados con comprobante</td></tr>';}
+  else cb.innerHTML=filas.map(c=>{const r=comp[c];totT+=r.total;totN+=r.neto;totI+=r.iva;
+    return `<tr><td>${c}</td><td class="num mut">${r.n}</td><td class="num">${money(r.total)}</td><td class="num">${money(r.neto)}</td><td class="num ${r.iva>0?'pos':'mut'}">${r.iva>0?money(r.iva):'—'}</td></tr>`;}).join('')
+    +`<tr style="font-weight:500;border-top:1px solid var(--line)"><td>Total</td><td class="num mut"></td><td class="num">${money(totT)}</td><td class="num">${money(totN)}</td><td class="num">${money(totI)}</td></tr>`;
+  document.getElementById('mIvaCredito').textContent=money((comp['Factura A']&&comp['Factura A'].iva)||0);
   const dd=document.getElementById('mDaily');
   if(!m.daily.length){dd.innerHTML='<tr><td colspan="5" class="empty">Sin turnos con datos</td></tr>';}
   else dd.innerHTML=m.daily.map(r=>`
@@ -1017,6 +1047,18 @@ function calcAdmin(){
   });
   return {cats,ingresos,egresos,total:egresos-ingresos,list:a};
 }
+function calcComprobantes(){
+  const r={};
+  (state.admin||[]).forEach(m=>{
+    if(m.tipo!=='S')return;
+    const comp=m.comprobante||'Sin comprobante';
+    if(!r[comp])r[comp]={total:0,neto:0,iva:0,n:0};
+    r[comp].total+=m.monto;r[comp].n++;
+    if(compDiscriminaIVA(comp)){const neto=m.monto/(1+IVA_RATE);r[comp].neto+=neto;r[comp].iva+=(m.monto-neto);}
+    else r[comp].neto+=m.monto;
+  });
+  return r;
+}
 function fillAdminSelectors(){
   const ac=document.getElementById('aConcepto');
   if(!ac.options.length){
@@ -1029,6 +1071,8 @@ function fillAdminSelectors(){
   if(!ap.options.length)ap.innerHTML=PAYMENTS.map((p,i)=>`<option value="${i}"${i===2?' selected':''}>${p}</option>`).join('');
   const ad=document.getElementById('aDia');
   if(!ad.options.length){let h='<option value="">—</option>';for(let d=1;d<=31;d++)h+=`<option value="${d}">${d}</option>`;ad.innerHTML=h;}
+  const acomp=document.getElementById('aComprobante');
+  if(!acomp.options.length)acomp.innerHTML=COMPROBANTES.map(c=>`<option value="${c}">${c}</option>`).join('');
 }
 function renderAdmin(){
   fillAdminSelectors();
@@ -1043,7 +1087,7 @@ function renderAdmin(){
   document.getElementById('akFijo').textContent=money(fijo);
   document.getElementById('adminMes').textContent=`${state.mes} ${state.anio}`;
   const tb=document.getElementById('adminBody');
-  if(!c.list.length)tb.innerHTML='<tr><td colspan="7" class="empty">Sin costos de administración cargados</td></tr>';
+  if(!c.list.length)tb.innerHTML='<tr><td colspan="8" class="empty">Sin costos de administración cargados</td></tr>';
   else{
     const rows=c.list.map((m,i)=>({m,i})).sort((a,b)=>{
       const da=(a.m.dia===''||a.m.dia==null)?999:Number(a.m.dia);
@@ -1054,6 +1098,7 @@ function renderAdmin(){
     tb.innerHTML=rows.map(({m,i})=>`<tr${editingAdmin===i?' style="background:#2a0f28"':''}>
       <td class="mut">${m.dia||'—'}</td>
       <td>${m.concepto}</td>
+      <td class="mut">${m.comprobante&&m.comprobante!=='Sin comprobante'?`<span class="chip">${m.comprobante}</span>`:'—'}</td>
       <td class="mut">${m.detalle||''}</td>
       <td><span class="chip">${PAYMENTS[m.pago]}</span></td>
       <td class="num pos">${m.tipo==='E'?money(m.monto):''}</td>
@@ -1065,6 +1110,7 @@ function renderAdmin(){
 }
 function addAdmin(){
   const concepto=document.getElementById('aConcepto').value;
+  const comprobante=document.getElementById('aComprobante').value;
   const detalle=document.getElementById('aDetalle').value.trim();
   const dia=document.getElementById('aDia').value;
   const pago=Number(document.getElementById('aPago').value);
@@ -1072,10 +1118,10 @@ function addAdmin(){
   if(!monto){toast('Ingresá un monto');return;}
   const a=getAdmin();
   if(editingAdmin!=null&&a[editingAdmin]){
-    a[editingAdmin]={dia:dia?Number(dia):null,concepto,detalle,pago,tipo:aTipo,monto};
+    a[editingAdmin]={dia:dia?Number(dia):null,concepto,comprobante,detalle,pago,tipo:aTipo,monto};
     cancelAdminEdit();toast('Movimiento actualizado');
   }else{
-    a.push({dia:dia?Number(dia):null,concepto,detalle,pago,tipo:aTipo,monto});
+    a.push({dia:dia?Number(dia):null,concepto,comprobante,detalle,pago,tipo:aTipo,monto});
   }
   document.getElementById('aDetalle').value='';document.getElementById('aMonto').value='';
   save();renderAdmin();document.getElementById('aMonto').focus();
@@ -1084,6 +1130,7 @@ function startEditAdmin(i){
   if(!(currentUser&&currentUser.role==='admin'))return;
   const m=getAdmin()[i];if(!m)return;
   document.getElementById('aConcepto').value=m.concepto;
+  document.getElementById('aComprobante').value=m.comprobante||'Sin comprobante';
   document.getElementById('aDetalle').value=m.detalle||'';
   document.getElementById('aDia').value=m.dia||'';
   document.getElementById('aPago').value=m.pago;
@@ -1556,11 +1603,16 @@ function exportXlsx(){
 
   // Hoja Administración
   const ad=calcAdmin();
-  const adm=[['Día','Concepto','Detalle','Forma de pago','Entrada','Salida']];
-  ad.list.forEach(x=>adm.push([x.dia||'',x.concepto,x.detalle||'',PAYMENTS[x.pago],x.tipo==='E'?x.monto:'',x.tipo==='S'?x.monto:'']));
-  adm.push([]);adm.push(['Total egresos administración','','','','',ad.egresos]);
+  const adm=[['Día','Concepto','Comprobante','Detalle','Forma de pago','Entrada','Salida']];
+  ad.list.forEach(x=>adm.push([x.dia||'',x.concepto,x.comprobante||'',x.detalle||'',PAYMENTS[x.pago],x.tipo==='E'?x.monto:'',x.tipo==='S'?x.monto:'']));
+  adm.push([]);adm.push(['Total egresos administración','','','','','',ad.egresos]);
+  adm.push([]);adm.push(['COMPRAS POR COMPROBANTE','Cant.','Total','Neto','IVA 21%']);
+  const comp=calcComprobantes();let tT=0,tN=0,tI=0;
+  COMPROBANTES.filter(c=>comp[c]&&comp[c].total>0).forEach(c=>{const r=comp[c];tT+=r.total;tN+=r.neto;tI+=r.iva;adm.push([c,r.n,r.total,r.neto,r.iva]);});
+  adm.push(['Total',"",tT,tN,tI]);
+  adm.push(['Crédito fiscal IVA (Factura A)','','','',(comp['Factura A']&&comp['Factura A'].iva)||0]);
   const wsAdm=XLSX.utils.aoa_to_sheet(adm);
-  wsAdm['!cols']=[{wch:6},{wch:22},{wch:26},{wch:16},{wch:12},{wch:12}];
+  wsAdm['!cols']=[{wch:6},{wch:22},{wch:14},{wch:24},{wch:16},{wch:12},{wch:12}];
   XLSX.utils.book_append_sheet(wb,wsAdm,'Administración');
 
   // Hoja P&L (consolidado caja + administración)
