@@ -393,7 +393,7 @@ tr:last-child td{border-bottom:none}
   <section id="view-admin" style="display:none">
     <div class="kpis" style="margin-bottom:16px">
       <div class="kpi"><div class="lbl">Egresos administración</div><div class="val" id="akEgr">$0</div><div class="sub">costos fuera de caja</div></div>
-      <div class="kpi accent"><div class="lbl">Mercadería (COGS)</div><div class="val" id="akCogs">$0</div></div>
+      <div class="kpi accent"><div class="lbl">Compras de mercadería</div><div class="val" id="akCogs">$0</div></div>
       <div class="kpi"><div class="lbl">Costo laboral</div><div class="val" id="akLabor">$0</div></div>
       <div class="kpi"><div class="lbl">Fijos + servicios</div><div class="val" id="akFijo">$0</div></div>
     </div>
@@ -523,7 +523,7 @@ tr:last-child td{border-bottom:none}
     <div id="statBody"></div>
     <div class="panel" style="margin-top:16px">
       <h3>Clasificación de categorías <span style="color:var(--g1);text-transform:none;letter-spacing:0;font-size:11px">(afecta Prime Cost y punto de equilibrio, en todas las vistas)</span></h3>
-      <div class="hint" style="margin-bottom:12px">Mercadería = costo variable de producto (COGS). Laboral = sueldos. Fijo = no varía con ventas. Variable = escala con la actividad. Excluir = no computa (ej. transferencias al bar).</div>
+      <div class="hint" style="margin-bottom:12px">Mercadería = compras a proveedores; en el resultado se usa el costo de lo vendido, no las compras. Laboral = sueldos. Fijo = no varía con ventas. Variable = escala con la actividad. Excluir = no computa (ej. transferencias al bar).</div>
       <div id="clasifGrid"></div>
     </div>
   </section>
@@ -1148,8 +1148,16 @@ function calcMonth(){
   CAT_ITEMS.forEach(cat=>cats[cat]+=ad.cats[cat]);
   const cajaEgresos=egresos;
   const egresosTot=cajaEgresos+ad.egresos;
-  return {ventas,egresos:egresosTot,cajaEgresos,adminEgresos:ad.egresos,dif,cuenta,cats,daily,saldoCaja};
+  return {ventas,egresos:egresosTot,cajaEgresos,adminEgresos:ad.egresos,dif,cuenta,cats,daily,saldoCaja,cmv:cmvMonto(claveDe(state),ventas)};
 }
+/* Costo de lo vendido: % sobre ventas, por mes, calculado con el costo de cada producto vendido en Tienda Nube.
+   store.fiscal.meses[mes].cmv = {pct, al, u, sc, manual}. Un mes sin dato usa el último % conocido (estimado). */
+function cmvPct(k){
+  const M=(store.fiscal||{}).meses||{},ks=Object.keys(M).filter(q=>M[q]&&M[q].cmv&&M[q].cmv.pct>0).sort();
+  if(ks.includes(k))return Object.assign({est:false},M[k].cmv);
+  const q=ks.filter(x=>x<k).pop()||ks[0];return q?{pct:M[q].cmv.pct,est:true,de:q}:{pct:33.3,est:true,de:null};
+}
+function cmvMonto(k,ventas){const c=cmvPct(k);return {monto:Math.round(ventas*c.pct/100),est:c.est&&ventas>0};}
 
 /* ---------- Render: header/periodos ---------- */
 function renderPeriodos(){
@@ -1487,19 +1495,20 @@ let statScope='mes';
 function pctOf(v,base){return base>0?pct(v/base):'—';}
 function fmtShort(n){n=Math.round(n||0);const s=n<0?'-':'';n=Math.abs(n);if(n>=1e6)return s+'$'+(n/1e6).toFixed(1).replace('.',',')+'M';if(n>=1e3)return s+'$'+Math.round(n/1e3)+'k';return s+'$'+n;}
 function mesShort(m){return String(m).slice(0,3);}
-function costBreakdown(cats,ventas){
+function costBreakdown(cats,ventas,cmv){
   const cl=store.config.clasif;let cogs=0,labor=0,fijo=0,varOp=0,excl=0;
   CAT_ITEMS.forEach(c=>{const v=Math.abs(cats[c]||0);if(!v)return;const b=cl[c]||'VAR';
     if(b==='COGS')cogs+=v;else if(b==='LABOR')labor+=v;else if(b==='FIJO')fijo+=v;else if(b==='EXCL')excl+=v;else varOp+=v;});
+  const compras=cogs;if(cmv)cogs=cmv.monto;
   const prime=cogs+labor,fixedBE=labor+fijo,variableBE=cogs+varOp;
   const cm=ventas-variableBE,cmRatio=ventas>0?cm/ventas:0;
   const be=cmRatio>0?fixedBE/cmRatio:null;
   const margenSeg=(be!==null&&ventas>0)?(ventas-be)/ventas:null;
   const resultado=ventas-cogs-labor-fijo-varOp;
   const margenBruto=ventas>0?(ventas-cogs)/ventas:0;
-  return {ventas,cogs,labor,fijo,varOp,excl,prime,fixedBE,variableBE,cm,cmRatio,be,margenSeg,resultado,margenBruto,cats};
+  return {ventas,cogs,compras,cmvEst:!!(cmv&&cmv.est),labor,fijo,varOp,excl,prime,fixedBE,variableBE,cm,cmRatio,be,margenSeg,resultado,margenBruto,cats};
 }
-function calcStats(m){m=m||calcMonth();const st=costBreakdown(m.cats,m.ventas);st.nd=operatedDays();return st;}
+function calcStats(m){m=m||calcMonth();const st=costBreakdown(m.cats,m.ventas,m.cmv);st.nd=operatedDays();return st;}
 function operatedDays(){const days=new Set();orderedKeys().forEach(k=>{const s=state.sessions[k];if(s&&s.movimientos.some(x=>x.tipo==='E'))days.add(k.slice(0,-1));});return days.size;}
 function countVentas(){let n=0;orderedKeys().forEach(k=>{const s=state.sessions[k];if(s)s.movimientos.forEach(m=>{if(m.tipo==='E'&&INGRESO_CONCEPTS.includes(m.concepto))n++;});});return n;}
 function ventasPorDia(){const arr=[];let last=1;for(let d=1;d<=31;d++){let v=0;['M','T','N'].forEach(t=>{const s=state.sessions[d+t];if(s)s.movimientos.forEach(m=>{if(m.tipo==='E'&&INGRESO_CONCEPTS.includes(m.concepto))v+=m.monto;});});arr.push({label:String(d),value:v});if(v>0)last=d;}return arr.slice(0,last);}
@@ -1512,8 +1521,8 @@ function withState(p,fn){const prev=state;state=p;try{return fn();}finally{state
 function monthAgg(p){return withState(p,()=>calcMonth());}
 function periodosOfYear(y){return Object.values(store.periodos).filter(p=>Number(p.anio)===Number(y)).sort((a,b)=>MONTHS.indexOf(a.mes)-MONTHS.indexOf(b.mes));}
 function allYears(){return [...new Set(Object.values(store.periodos).map(p=>Number(p.anio)))].sort((a,b)=>a-b);}
-function sumAggs(list){let ventas=0,egresos=0;const cats={};CAT_ITEMS.forEach(c=>cats[c]=0);const cuenta=PAYMENTS.map(p=>({p,ing:0,egr:0}));list.forEach(m=>{ventas+=m.ventas;egresos+=m.egresos;CAT_ITEMS.forEach(c=>cats[c]+=(m.cats[c]||0));(m.cuenta||[]).forEach((cu,i)=>{cuenta[i].ing+=cu.ing;cuenta[i].egr+=cu.egr;});});return {ventas,egresos,cats,cuenta};}
-function fromAgg(agg){const st=costBreakdown(agg.cats,agg.ventas);st.egresos=agg.egresos;return st;}
+function sumAggs(list){let ventas=0,egresos=0;const cmv={monto:0,est:false};list.forEach(m=>{cmv.monto+=m.cmv.monto;cmv.est=cmv.est||m.cmv.est;});const cats={};CAT_ITEMS.forEach(c=>cats[c]=0);const cuenta=PAYMENTS.map(p=>({p,ing:0,egr:0}));list.forEach(m=>{ventas+=m.ventas;egresos+=m.egresos;CAT_ITEMS.forEach(c=>cats[c]+=(m.cats[c]||0));(m.cuenta||[]).forEach((cu,i)=>{cuenta[i].ing+=cu.ing;cuenta[i].egr+=cu.egr;});});return {ventas,egresos,cats,cuenta,cmv};}
+function fromAgg(agg){const st=costBreakdown(agg.cats,agg.ventas,agg.cmv);st.egresos=agg.egresos;return st;}
 
 /* ---- Gráficos SVG ---- */
 function svgBars(series,color){
@@ -1539,21 +1548,29 @@ function svgDonut(series){
 function barPanel(title,series,color){return `<div class="panel" style="margin-top:16px"><h3>${title}</h3><div class="chartBox">${svgBars(series,color)}</div></div>`;}
 function donutPanel(title,series){return `<div class="panel"><h3>${title}</h3>${svgDonut(series)}</div>`;}
 function kpiHTML(items){return items.map(k=>`<div class="kpi ${k.accent?'accent':''}"><div class="lbl">${k.lbl}</div><div class="val ${k.cls||''}">${k.val}</div><div class="sub">${k.sub||''}</div></div>`).join('');}
-function costStructureHTML(st){
+function repoHTML(st,mes){
+  const d=st.compras-st.cogs,c=mes?cmvPct(claveDe(state)):null,f=x=>x?x.split('-').reverse().join('/'):'';
+  const de=!c?(st.cmvEst?'Incluye meses estimados.':''):c.est?(c.de?'Estimado con el % de '+c.de.split('-').reverse().join('/')+' hasta calcular este mes.':'Estimado: costo = venta ÷ 3.'):c.manual?'Puesto a mano.':`Calculado con el costo de cada producto vendido en Tienda Nube, al ${f(c.al)}.${c.sc?' '+c.sc+' de '+c.u+' unidades sin costo cargado, estimadas con el promedio.':''}`;
+  return `<div style="margin-top:14px;border-top:1px solid var(--line);padding-top:12px">${mes?`<div class="arqline"><span>Costo de lo vendido, % de la venta</span><input class="sel" id="cmvInp" type="text" inputmode="decimal" style="width:80px;text-align:right" value="${String(c.pct).replace('.',',')}"></div>`:''}
+    <div class="arqline"><span>Compras de mercadería (reposición)</span><b>${money(st.compras)}</b></div>
+    <div class="arqline"><span>Compras − costo de lo vendido</span><b class="${d<0?'neg':'pos'}">${money(d)}</b></div>
+    <div class="hint" style="margin-top:6px">${d<0?'Compraste menos de lo que vendiste: bajó el stock.':'Compraste más de lo que vendiste: creció el stock.'} ${de}</div></div>`;
+}
+function costStructureHTML(st,mes){
   const V=st.ventas;const rows=[
-    ['Ventas',V,'100%','',true],['− Costo mercadería (COGS)',st.cogs,pctOf(st.cogs,V),'neg'],
+    ['Ventas',V,'100%','',true],['− Costo de lo vendido'+(st.cmvEst?' (estimado)':''),st.cogs,pctOf(st.cogs,V),'neg'],
     ['= Margen bruto',V-st.cogs,pctOf(V-st.cogs,V),'',true],['− Costo laboral',st.labor,pctOf(st.labor,V),'neg'],
     ['Prime Cost (memo)',st.prime,pctOf(st.prime,V),'accent'],['− Gastos fijos',st.fijo,pctOf(st.fijo,V),'neg'],
     ['− Gastos variables op.',st.varOp,pctOf(st.varOp,V),'neg'],['= Resultado operativo',st.resultado,pctOf(st.resultado,V),st.resultado>=0?'pos':'neg',true]];
   const body=rows.map(r=>`<tr${r[4]?' style="font-weight:500"':''}><td style="${r[3]==='accent'?'color:var(--magenta)':''}">${r[0]}</td><td class="num ${r[3]==='accent'?'':(r[3]||'')}">${money(r[1])}</td><td class="num mut">${r[2]}</td></tr>`).join('');
   const note=st.excl>0?`<div class="hint">No computado (Excluir): ${money(st.excl)}.</div>`:'';
-  return `<div class="panel"><h3>Estructura de costos</h3><table><thead><tr><th>Concepto</th><th class="num">Monto</th><th class="num">% ventas</th></tr></thead><tbody>${body}</tbody></table>${note}</div>`;
+  return `<div class="panel"><h3>Estructura de costos</h3><table><thead><tr><th>Concepto</th><th class="num">Monto</th><th class="num">% ventas</th></tr></thead><tbody>${body}</tbody></table>${note}${repoHTML(st,mes)}</div>`;
 }
 function breakEvenHTML(st,extra,sw){
   sw=sw||'período';const V=st.ventas;
   return `<div class="panel"><h3>Punto de equilibrio</h3>
     <div class="arqline"><span class="mut">Costos fijos (laboral + fijos)</span><b>${money(st.fixedBE)}</b></div>
-    <div class="arqline"><span class="mut">Costos variables (mercad. + var.)</span><b>${money(st.variableBE)}</b></div>
+    <div class="arqline"><span class="mut">Costos variables (costo de lo vendido + var.)</span><b>${money(st.variableBE)}</b></div>
     <div class="arqline"><span class="mut">Margen de contribución</span><b>${money(st.cm)} · ${pct(st.cmRatio)}</b></div>
     <div class="diffbox" style="margin-top:14px"><div class="dl">Punto de equilibrio (${sw})</div><div class="dv" style="color:var(--magenta)">${st.be!==null?money(st.be):'—'}</div></div>
     ${extra||''}
@@ -1585,8 +1602,10 @@ function renderStatsMes(){
   document.getElementById('statBody').innerHTML=
     barPanel('Ventas por día',ventasPorDia())+
     `<div class="statAuto" style="margin-top:16px">${donutPanel('Ventas por turno',ventasPorTurno())}${donutPanel('Ventas por canal',canalAgg([state]))}${donutPanel('Ventas por método',metodoSeries(m))}${donutPanel('Egresos por grupo',grupoSeries(m.cats))}</div>`+
-    `<div class="stat2" style="margin-top:16px">${costStructureHTML(st)}${breakEvenHTML(st,extra,'mes')}</div>`+
+    `<div class="stat2" style="margin-top:16px">${costStructureHTML(st,true)}${breakEvenHTML(st,extra,'mes')}</div>`+
     turnoDetailPanel();
+  const ci=document.getElementById('cmvInp');ci.disabled=!(currentUser&&currentUser.role==='admin');
+  ci.onchange=()=>{const n=Number(ci.value.replace('%','').replace(',','.'));if(n>0&&n<100)fiscalMes().cmv={pct:n,manual:true};else if(!ci.value.trim())delete fiscalMes().cmv;else{renderStats();return;}save();renderStats();};
 }
 function renderStatsAnio(){
   const pers=periodosOfYear(state.anio),aggs=pers.map(monthAgg),agg=sumAggs(aggs),st=fromAgg(agg),V=st.ventas;
@@ -2189,7 +2208,7 @@ function exportXlsx(){
   const st=calcStats();
   const pl=[['ESTADO DE RESULTADOS (caja + administración)'],[`${state.mes} ${state.anio}`],[]];
   pl.push(['Ventas',st.ventas,1]);
-  pl.push(['Costo mercadería (COGS)',st.cogs,st.ventas>0?st.cogs/st.ventas:0]);
+  pl.push(['Costo de lo vendido'+(st.cmvEst?' (estimado)':''),st.cogs,st.ventas>0?st.cogs/st.ventas:0]);
   pl.push(['Margen bruto',st.ventas-st.cogs,st.ventas>0?(st.ventas-st.cogs)/st.ventas:0]);
   pl.push(['Costo laboral',st.labor,st.ventas>0?st.labor/st.ventas:0]);
   pl.push(['Prime Cost',st.prime,st.ventas>0?st.prime/st.ventas:0]);
@@ -2198,6 +2217,8 @@ function exportXlsx(){
   pl.push(['Resultado operativo',st.resultado,st.ventas>0?st.resultado/st.ventas:0]);
   pl.push([]);
   pl.push(['Punto de equilibrio (mes)',st.be||0]);
+  pl.push(['Compras de mercadería del mes',st.compras]);
+  pl.push(['Compras − costo de lo vendido',st.compras-st.cogs]);
   pl.push(['Ratio de contribución','',st.cmRatio]);
   pl.push(['Margen de seguridad','',st.margenSeg||0]);
   const wsPl=XLSX.utils.aoa_to_sheet(pl);
