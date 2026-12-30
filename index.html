@@ -256,6 +256,13 @@ tr:last-child td{border-bottom:none}
       </div>
     </div>
 
+    <div class="panel" id="avisoApertura" style="display:none;margin-bottom:16px;border-color:var(--magenta)">
+      <h3>Falta la caja inicial de <span id="apMes"></span></h3>
+      <p class="hint" style="margin-bottom:10px">Contá el efectivo con el que arranca el mes y cargalo una sola vez.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap"><input id="apMonto" class="sel" style="max-width:200px" type="text" inputmode="numeric" placeholder="Monto"><button class="btn sm" id="apGuardar">Guardar caja inicial</button></div>
+    </div>
+    <div class="panel" id="avisoDia" style="display:none;margin-bottom:16px;color:var(--g2)">Solo lectura: podés cargar y borrar en hoy y ayer. Los días anteriores los cambia un administrador.</div>
+
     <div class="kpis" style="margin-bottom:16px">
       <div class="kpi accent"><div class="lbl">Ventas turno</div><div class="val" id="kVentas">$0</div></div>
       <div class="kpi"><div class="lbl">Egresos turno</div><div class="val" id="kEgresos">$0</div></div>
@@ -725,23 +732,19 @@ function getSession(key){
 function load(){
   try{store=JSON.parse(localStorage.getItem(LS_KEY));}catch(e){store=null;}
   if(!store||!store.periodos){
-    store={activo:'2026-06',periodos:{'2026-06':loadSeed()}};
+    const h=new Date(),k=claveMes(h);
+    store={activo:k,periodos:{[k]:Object.assign(emptyPeriodo(MONTHS[h.getMonth()],h.getFullYear()),{aperturaPend:true})}};
   }
-  normalizeStore(true);
+  normalizeStore();verMesActual();
 }
-function normalizeStore(allowSeedRecovery){
+function normalizeStore(){
   if(!store.config)store.config={};
   if(!store.config.cats)store.config.cats=DEFAULT_CATS.map(g=>({group:g.group,items:g.items.slice()}));
   if(!store.config.payments)store.config.payments=DEFAULT_PAYMENTS.slice();
   if(!store.config.canales)store.config.canales=DEFAULT_CANALES.slice();
   refreshCats();
   store.config.clasif=Object.assign(defaultClasif(),store.config.clasif||{});
-  if(!store.periodos)store.periodos={'2026-06':loadSeed()};
   if(!store.periodos[store.activo]){store.activo=Object.keys(store.periodos)[0];}
-  if(allowSeedRecovery){
-    const anyData=Object.values(store.periodos).some(p=>Object.values(p.sessions||{}).some(s=>(s.movimientos||[]).length));
-    if(!anyData){store.periodos['2026-06']=loadSeed();store.activo='2026-06';}
-  }
   Object.values(store.periodos).forEach(p=>{if(!p.admin)p.admin=[];if(p.aperturaMonto==null)p.aperturaMonto=denomTotal(p.apertura||{});migrateSessKeys(p);});
   ensureUsers();
   state=store.periodos[store.activo];
@@ -755,69 +758,221 @@ function ensureUsers(){
   if(!store.users.admin)store.users.admin={role:'admin',pass:hashPass('220708'),tabs:ALL_TABS.slice()};
   store.users.admin.role='admin';store.users.admin.tabs=ALL_TABS.slice();
 }
-function save(localOnly){store.updatedAt=Date.now();localStorage.setItem(LS_KEY,JSON.stringify(store));if(!localOnly&&CLOUD.url)schedulePush();}
+function save(localOnly){ponerIds();store.updatedAt=Date.now();localStorage.setItem(LS_KEY,JSON.stringify(store));if(!localOnly&&CLOUD.url)schedulePush();}
 
-/* ---------- Sincronización con la nube (con verificación) ---------- */
-let cloudPushTimer=null, cloudReady=false, pushPending=false;
+/* ---------- Sincronización con la nube (guardado combinado, dic 2026) ----------
+   La nube tiene número de versión (updatedAt, lo pone el servidor). Este equipo guarda aparte la última
+   copia de la nube con la que está al día (BASE). Al guardar manda qué versión tenía: si otro equipo guardó
+   mientras tanto, el servidor avisa ("conflicto") y acá se combina movimiento por movimiento y se reintenta.
+   Lo que no llegó a subir queda en este equipo y se combina la próxima vez que se abra. */
+const BASE_KEY='caja_sexshop_base', SEG_KEY='caja_sexshop_copia_seguridad';
+const MIGRACION=1798590625731; // versión de la nube al pasar al guardado combinado
+let cloudPushTimer=null, cloudReady=false, enviando=false, otraVez=false;
 function cloudEnabled(){return !!CLOUD.url;}
 function sleep(ms){return new Promise(r=>setTimeout(r,ms));}
+function clon(x){return JSON.parse(JSON.stringify(x));}
 function setCloudStatus(s){
   const el=document.getElementById('cloudStatus');if(!el)return;
-  const map={off:['⚪ Local','sin nube'],sync:['☁ Guardando…','enviando a la nube'],cloud:['☁ Nube','guardado y verificado'],offline:['⚠ Sin guardar','tocá para reintentar']};
+  const map={off:['⚪ Local','sin nube'],sync:['☁ Guardando…','enviando a la nube'],cloud:['☁ Nube','guardado y verificado'],offline:['⚠ Sin guardar','queda en este equipo y reintenta solo · tocá para reintentar ahora']};
   const v=map[s]||map.off;el.textContent=v[0];el.title=v[1];el.dataset.st=s;
 }
+function baseGet(){try{return JSON.parse(localStorage.getItem(BASE_KEY)||'null');}catch(e){return null;}}
+function baseSet(s){localStorage.setItem(BASE_KEY,JSON.stringify(s));}
+function copiaSeguridad(motivo,s){try{localStorage.setItem(SEG_KEY,JSON.stringify({ts:Date.now(),motivo,store:s}));}catch(e){}}
+
+/* ---- Combinar (base / este equipo / nube) ---- */
+function canon(x){
+  if(Array.isArray(x))return '['+x.map(canon).join(',')+']';
+  if(x&&typeof x==='object')return '{'+Object.keys(x).sort().filter(k=>x[k]!==undefined).map(k=>JSON.stringify(k)+':'+canon(x[k])).join(',')+'}';
+  return JSON.stringify(x===undefined?null:x);
+}
+function esObj(x){return x&&typeof x==='object'&&!Array.isArray(x);}
+function sesVacia(s){return !s||(!(s.movimientos||[]).length&&!Object.keys(s.cierre||{}).some(d=>Number(s.cierre[d])>0));}
+function esencia(st){ // lo comparable: sin versión, sin mes visto y sin turnos vacíos
+  const o=clon(st);delete o.updatedAt;delete o.activo;
+  Object.values(o.periodos||{}).forEach(p=>Object.keys(p.sessions||{}).forEach(k=>{if(sesVacia(p.sessions[k]))delete p.sessions[k];}));
+  return canon(o);
+}
+function sucio(){const b=baseGet();return !b||esencia(b)!==esencia(store);}
+function claveItem(x){return x&&x.id?'i:'+x.id:'j:'+canon(x);}
+function lista3(b,l,r){
+  b=b||[];l=l||[];r=r||[];
+  const cuenta=a=>{const m=new Map();a.forEach(x=>{const k=claveItem(x);m.set(k,(m.get(k)||0)+1);});return m;};
+  const porId=a=>{const m={};a.forEach(x=>{if(x&&x.id)m[x.id]=x;});return m;};
+  const cb=cuenta(b),cl=cuenta(l),bi=porId(b),li=porId(l),ri=porId(r);let out=[];
+  r.forEach(x=>{
+    if(!(x&&x.id)){out.push(x);return;}
+    const vb=bi[x.id],vl=li[x.id];
+    if(vl){out.push((vb&&canon(vl)===canon(vb))?x:vl);return;}   // solo cambió la nube → nube; si no, este equipo
+    if(vb&&canon(vb)===canon(x))return;                          // este equipo lo borró y nadie más lo tocó
+    out.push(x);
+  });
+  cb.forEach((n,k)=>{if(k[0]!=='j')return;let q=n-(cl.get(k)||0);for(let i=out.length-1;i>=0&&q>0;i--)if(claveItem(out[i])===k){out.splice(i,1);q--;}});
+  const usado=new Map();
+  l.forEach(x=>{
+    if(x&&x.id){if(ri[x.id])return;const vb=bi[x.id];if(!vb||canon(vb)!==canon(x))out.push(x);return;}
+    const k=claveItem(x),u=(usado.get(k)||0)+1;usado.set(k,u);if(u>(cb.get(k)||0))out.push(x);
+  });
+  return out;
+}
+function valor3(b,l,r){
+  const jb=canon(b),jl=canon(l),jr=canon(r);
+  if(jl===jb||jl===jr)return r;
+  if(jr===jb)return l;
+  if(Array.isArray(l)&&Array.isArray(r))return lista3(Array.isArray(b)?b:[],l,r);
+  if(esObj(l)&&esObj(r)){
+    const bb=esObj(b)?b:{},o={};
+    new Set([...Object.keys(r),...Object.keys(l)]).forEach(k=>{const v=valor3(bb[k],l[k],r[k]);if(v!==undefined)o[k]=v;});
+    return o;
+  }
+  return l;
+}
+/* La forma de pago se guarda por posición: para combinar se pasa a nombre y después se vuelve a posición */
+function cadaMov(s,fn){Object.values(s.periodos||{}).forEach(p=>{Object.values(p.sessions||{}).forEach(x=>(x.movimientos||[]).forEach(fn));(p.admin||[]).forEach(fn);});}
+function pagoANombre(s){const n=(s.config&&s.config.payments)||[];cadaMov(s,m=>{if(typeof m.pago==='number'&&n[m.pago]!=null)m.pago=n[m.pago];});return s;}
+function pagoAPosicion(s){const n=s.config.payments;cadaMov(s,m=>{if(typeof m.pago==='string'){let i=n.indexOf(m.pago);if(i<0){n.push(m.pago);i=n.length-1;}m.pago=i;}});return s;}
+function combinar(base,local,nube,soloSumar){
+  const l=pagoANombre(clon(local)),r=pagoANombre(clon(nube)),b=base?pagoANombre(clon(base)):null;
+  const out=clon(r);
+  if(!soloSumar){
+    const cl=l.config,cr=r.config,cb=b.config;
+    out.config=Object.assign({},cr,{payments:lista3(cb.payments,cl.payments,cr.payments),canales:lista3(cb.canales,cl.canales,cr.canales),clasif:valor3(cb.clasif,cl.clasif,cr.clasif)});
+    out.config.cats=cr.cats.map(g=>{const de=c=>((c.cats||[]).find(x=>x.group===g.group)||{items:[]}).items;return {group:g.group,items:lista3(de(cb),de(cl),g.items)};});
+    out.users=valor3(b.users,l.users,r.users);
+  }
+  Object.keys(l.periodos||{}).forEach(k=>{
+    const pl=l.periodos[k],pr=out.periodos[k];
+    if(!pr){out.periodos[k]=pl;return;}
+    const pb=(b&&b.periodos[k])||{};
+    if(!soloSumar){
+      const resto=p=>{const o=Object.assign({},p);delete o.sessions;delete o.admin;return o;};
+      // mes creado a la vez en dos equipos: vale el que ya tiene cargada la caja inicial
+      const vr=b.periodos[k]?valor3(resto(pb),resto(pl),resto(pr)):((pr.aperturaPend&&!pl.aperturaPend)?resto(pl):resto(pr));
+      Object.keys(resto(pr)).forEach(x=>{if(vr[x]===undefined)delete pr[x];});
+      Object.assign(pr,vr);
+      if(vr.aperturaPend===undefined)delete pr.aperturaPend;
+    }
+    const inter=(x,y)=>{const c=new Map();(y||[]).forEach(i=>{const q=claveItem(i);c.set(q,(c.get(q)||0)+1);});return (x||[]).filter(i=>{const q=claveItem(i),n=c.get(q)||0;if(n)c.set(q,n-1);return n>0;});};
+    pr.admin=lista3(soloSumar?inter(pl.admin,pr.admin):pb.admin,pl.admin,pr.admin);
+    pr.sessions=pr.sessions||{};
+    const claves=new Set([...Object.keys(pl.sessions||{}),...(soloSumar?[]:Object.keys(pb.sessions||{}))]);
+    claves.forEach(t=>{
+      const sl=(pl.sessions||{})[t]||{movimientos:[],cierre:{}},sr=pr.sessions[t]||{movimientos:[],cierre:{}},sb=(pb.sessions||{})[t]||{movimientos:[],cierre:{}};
+      const cierre=soloSumar?(sesVacia({cierre:sr.cierre})?sl.cierre:sr.cierre):valor3(sb.cierre||{},sl.cierre||{},sr.cierre||{});
+      pr.sessions[t]=Object.assign({},sr,{movimientos:lista3(soloSumar?inter(sl.movimientos,sr.movimientos):sb.movimientos,sl.movimientos,sr.movimientos),cierre:cierre||{}});
+    });
+  });
+  return pagoAPosicion(out);
+}
+/* Cada movimiento nuevo lleva un id: si un guardado se reintenta, no se duplica */
+function ponerIds(){
+  const b=baseGet();if(!b)return;
+  const marcar=(arr,bas)=>{const c=new Map();(bas||[]).forEach(x=>{if(!x.id){const k=canon(x);c.set(k,(c.get(k)||0)+1);}});
+    (arr||[]).forEach(m=>{if(m.id)return;const k=canon(m),n=c.get(k)||0;if(n){c.set(k,n-1);return;}m.id=Date.now().toString(36)+Math.random().toString(36).slice(2,8);});};
+  Object.keys(store.periodos).forEach(k=>{const p=store.periodos[k],pb=b.periodos[k]||{};marcar(p.admin,pb.admin);
+    Object.keys(p.sessions||{}).forEach(t=>marcar(p.sessions[t].movimientos,((pb.sessions||{})[t]||{}).movimientos));});
+}
+
+/* ---- Pedidos al servidor ---- */
+async function cajaApi(body){
+  const r=await fetch(CLOUD.url,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify(Object.assign({v:2,token:ZPP_TOKEN||''},body))});
+  const j=await r.json();
+  if(j&&!j.ok&&(j.error==='auth'||j.error==='sesion')){zppVencida();throw new Error('sesion');}
+  return j;
+}
 async function fetchRemote(){
-  try{
-    const r=await fetch(CLOUD.url+'?token='+encodeURIComponent(ZPP_TOKEN||''),{method:'GET',cache:'no-store'});
-    const j=await r.json();
-    if(j&&j.ok)return j.data?JSON.parse(j.data):{__empty:true};
-    if(j&&(j.error==='auth'||j.error==='sesion'))zppVencida();
-    return null;
-  }catch(e){return null;}
+  try{const j=await cajaApi({action:'leer'});if(j&&j.ok)return j.data?JSON.parse(j.data):{__empty:true};return null;}catch(e){return null;}
 }
-function adoptRemote(remote){
-  if(!remote||!remote.periodos)return;
-  store=remote;normalizeStore(false);localStorage.setItem(LS_KEY,JSON.stringify(store));
-  if(currentUser){zppUsuarioCaja();applyPermissions();renderAll();}
+/* Toma la nube y le suma lo que este equipo tenía sin subir. basePrev: versión de la que partió este equipo */
+function integrar(remote,basePrev){
+  const vista=store.activo,local=store,antes=esencia(local);
+  store=clon(remote);normalizeStore();const nube=clon(store);
+  let fin=nube;
+  if(basePrev){if(esencia(local)!==esencia(basePrev))fin=combinar(basePrev,local,nube,false);}
+  else if(local.updatedAt>MIGRACION&&esencia(local)!==esencia(nube)){ // primera vez con la versión nueva y con algo sin subir
+    copiaSeguridad('primera sincronización',local);fin=combinar(null,local,nube,true);
+  }else if(local.updatedAt&&esencia(local)!==esencia(nube))copiaSeguridad('reemplazada por la nube',local);
+  baseSet(nube);
+  store=fin;store.updatedAt=nube.updatedAt;store.activo=store.periodos[vista]?vista:nube.activo;
+  normalizeStore();ponerIds();
+  localStorage.setItem(LS_KEY,JSON.stringify(store));
+  if(esencia(store)!==antes&&currentUser)renderConservandoFoco();
 }
-function schedulePush(){pushPending=true;setCloudStatus('sync');clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(()=>doPush(),700);}
+function renderConservandoFoco(){
+  const a=document.activeElement,at=a&&['data-d','data-ad'].find(x=>a.hasAttribute&&a.hasAttribute(x));
+  const q=at?`#${a.closest('[id]').id===a.id?'':a.parentElement.id} input[${at}="${a.getAttribute(at)}"]`:null;
+  // si se estaba editando y la lista cambió, se corta la edición y se limpia el formulario (para no cargarlo dos veces)
+  if(editingMov!=null){document.getElementById('mMonto').value='';document.getElementById('mNVta').value='';toast('Otro equipo guardó cambios: volvé a abrir la edición');}
+  if(editingAdmin!=null){document.getElementById('aMonto').value='';document.getElementById('aDetalle').value='';toast('Otro equipo guardó cambios: volvé a abrir la edición');}
+  cancelMovEdit();cancelAdminEdit();zppUsuarioCaja();applyPermissions();renderAll();
+  if(q){const n=document.querySelector(q);if(n){n.focus();n.setSelectionRange(n.value.length,n.value.length);}}
+}
+function schedulePush(){setCloudStatus('sync');clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(()=>doPush(),700);}
 async function doPush(){
-  if(!cloudEnabled())return;
-  pushPending=false;
-  const stamp=store.updatedAt;
-  const payload=JSON.stringify({token:ZPP_TOKEN||'',data:JSON.stringify(store)});
-  setCloudStatus('sync');
+  if(!cloudEnabled()||!ZPP_TOKEN)return;
+  if(enviando){otraVez=true;return;}
+  enviando=true;clearTimeout(cloudPushTimer);
   try{
-    await fetch(CLOUD.url,{method:'POST',mode:'no-cors',headers:{'Content-Type':'text/plain;charset=utf-8'},body:payload});
-    await sleep(700);
-    if(store.updatedAt!==stamp)return; // hubo otra edición: su propio push verificará
-    const remote=await fetchRemote();
-    const rt=(remote&&!remote.__empty)?(remote.updatedAt||0):-1;
-    if(rt===stamp){cloudReady=true;setCloudStatus('cloud');}
-    else if(rt>stamp){adoptRemote(remote);cloudReady=true;setCloudStatus('cloud');}
-    else{setCloudStatus('offline');clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(()=>doPush(),2500);} // no quedó: reintenta
-  }catch(e){setCloudStatus('offline');clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(()=>{if(cloudEnabled())doPush();},3000);}
-}
-function flushPush(){
-  if(!pushPending||!cloudEnabled())return;
-  pushPending=false;clearTimeout(cloudPushTimer);
-  const payload=JSON.stringify({token:ZPP_TOKEN||'',data:JSON.stringify(store)});
-  try{navigator.sendBeacon(CLOUD.url,new Blob([payload],{type:'text/plain;charset=utf-8'}));}
-  catch(e){try{fetch(CLOUD.url,{method:'POST',mode:'no-cors',keepalive:true,headers:{'Content-Type':'text/plain;charset=utf-8'},body:payload});}catch(_){}}
+    if(!baseGet()){const r=await fetchRemote();if(!r)throw new Error('sin nube');if(!r.__empty)integrar(r,null);}
+    for(let i=0;i<5&&sucio();i++){
+      setCloudStatus('sync');ponerIds();
+      const b=baseGet(),envio=clon(store);envio.activo=Object.keys(envio.periodos).sort().pop();
+      const j=await cajaApi({action:'guardar',base:b?b.updatedAt:0,data:JSON.stringify(envio)});
+      if(j&&j.ok){
+        if(j.recortado){copiaSeguridad('cambios de días cerrados',envio);integrar(JSON.parse(j.data),envio);toast('Solo se guardan hoy y ayer. Lo de otros días lo cambia un administrador.');}
+        else{envio.updatedAt=j.rev;baseSet(envio);store.updatedAt=j.rev;localStorage.setItem(LS_KEY,JSON.stringify(store));}
+      }else if(j&&j.error==='conflicto'&&j.data)integrar(JSON.parse(j.data),b);
+      else throw new Error((j&&j.error)||'sin respuesta');
+    }
+    cloudReady=true;setCloudStatus(sucio()?'sync':'cloud');if(sucio())otraVez=true;
+  }catch(e){
+    setCloudStatus('offline');
+    if(e.message!=='sesion'){clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(()=>doPush(),10000);}
+  }finally{enviando=false;if(otraVez){otraVez=false;schedulePush();}}
 }
 async function cloudPull(){
   if(!cloudEnabled()){setCloudStatus('off');return;}
-  if(pushPending){doPush();return;}
-  setCloudStatus('sync');
-  const localT=(store&&store.updatedAt)||0;
-  const remote=await fetchRemote();
-  if(remote===null){setCloudStatus('offline');return;}
-  if(remote.__empty){doPush();return;}
-  const rt=remote.updatedAt||0;
-  if(rt>=localT)adoptRemote(remote);else doPush();
-  cloudReady=true;setCloudStatus('cloud');
+  if(enviando)return;
+  enviando=true;let ok=false;setCloudStatus('sync');
+  try{
+    const r=await fetchRemote();
+    if(r&&!r.__empty){integrar(r,baseGet());asegurarMes();ok=true;}
+    else if(r)ok=true;
+  }finally{enviando=false;}
+  if(!ok){setCloudStatus('offline');clearTimeout(cloudPushTimer);cloudPushTimer=setTimeout(()=>cloudPull(),10000);return;}
+  cloudReady=true;otraVez=false;
+  if(sucio())await doPush();else setCloudStatus('cloud');
 }
 function cloudPush(now){if(now)doPush();else schedulePush();}
+
+/* ---- Fechas: mes automático y límite hoy/ayer ---- */
+function claveMes(f){return f.getFullYear()+'-'+String(f.getMonth()+1).padStart(2,'0');}
+function hoyYAyer(){const h=new Date(),a=new Date(h.getFullYear(),h.getMonth(),h.getDate()-1);return [h,a];}
+function asegurarMes(){ // crea el mes en curso si falta; la caja inicial la carga quien abre
+  const h=new Date(),k=claveMes(h);
+  if(!baseGet()||store.periodos[k])return false;
+  const p=emptyPeriodo(MONTHS[h.getMonth()],h.getFullYear());p.aperturaPend=true;store.periodos[k]=p;
+  store.activo=k;state=p;cur={day:h.getDate(),sess:'M'};cancelMovEdit();cancelAdminEdit();save(true);
+  if(currentUser)renderAll();
+  return true;
+}
+function claveDe(p){return p.anio+'-'+String(MONTHS.indexOf(p.mes)+1).padStart(2,'0');}
+function verMesActual(){const k=claveMes(new Date());if(store.periodos[k]){store.activo=k;state=store.periodos[k];}}
+function puedeCargar(){
+  if(currentUser&&currentUser.role==='admin')return true;
+  return hoyYAyer().some(f=>store.activo===claveMes(f)&&cur.day===f.getDate());
+}
+function avisoSoloHoy(){toast('Solo podés cargar o borrar en hoy y ayer');}
+function guardarVista(){localStorage.setItem(LS_KEY,JSON.stringify(store));} // cambiar de mes no es un cambio de datos
+function renderAvisos(){
+  const n=document.getElementById('avisoDia'),ap=document.getElementById('avisoApertura'),ok=puedeCargar();
+  n.style.display=ok?'none':'';
+  document.getElementById('addMov').disabled=!ok;document.getElementById('addMov').style.opacity=ok?1:.4;
+  document.querySelectorAll('#denomInputs input').forEach(i=>i.disabled=!ok);
+  document.querySelectorAll('#movBody .del').forEach(b=>b.style.display=ok?'':'none');
+  const pend=!!state.aperturaPend&&ok;ap.style.display=pend?'':'none';
+  if(pend)document.getElementById('apMes').textContent=state.mes+' '+state.anio;
+}
 
 /* ---------- Utils ---------- */
 const AR = new Intl.NumberFormat('es-AR',{maximumFractionDigits:0});
@@ -996,6 +1151,7 @@ function renderDiario(){
 
   // categorias sesion
   renderCatBlock('catSession',c.cats,c.ventas,false);
+  renderAvisos();
 }
 
 /* ---------- Render: categorias ---------- */
@@ -1185,6 +1341,7 @@ function renderAdmin(){
   renderCatBlock('adminCat',c.cats,mm.ventas,true);
 }
 function addAdmin(){
+  if(!(currentUser&&currentUser.role==='admin')){toast('Administración la carga un administrador');return;}
   const concepto=document.getElementById('aConcepto').value;
   const comprobante=document.getElementById('aComprobante').value;
   const detalle=document.getElementById('aDetalle').value.trim();
@@ -1194,7 +1351,7 @@ function addAdmin(){
   if(!monto){toast('Ingresá un monto');return;}
   const a=getAdmin();
   if(editingAdmin!=null&&a[editingAdmin]){
-    a[editingAdmin]={dia:dia?Number(dia):null,concepto,comprobante,detalle,pago,tipo:aTipo,monto};
+    a[editingAdmin]=Object.assign(a[editingAdmin].id?{id:a[editingAdmin].id}:{},{dia:dia?Number(dia):null,concepto,comprobante,detalle,pago,tipo:aTipo,monto});
     cancelAdminEdit();toast('Movimiento actualizado');
   }else{
     a.push({dia:dia?Number(dia):null,concepto,comprobante,detalle,pago,tipo:aTipo,monto});
@@ -1394,7 +1551,7 @@ function defaultDayForState(){
 function enterApp(){
   document.getElementById('loginOverlay').style.display='none';
   document.getElementById('userName').textContent=currentUser.name;
-  cur.day=defaultDayForState();
+  verMesActual();cur.day=defaultDayForState();
   applyPermissions();renderAll();autoTipo();switchView(firstAllowedTab());
 }
 function applyPermissions(){
@@ -1457,6 +1614,7 @@ function switchView(v){
   if(v==='ajustes'){renderAjustes();renderUsers();}
 }
 function addMovement(){
+  if(!puedeCargar()){avisoSoloHoy();return;}
   const concepto=document.getElementById('mConcepto').value;
   const canal=document.getElementById('mCanal').value;
   const nvta=document.getElementById('mNVta').value.trim();
@@ -1466,7 +1624,7 @@ function addMovement(){
   const key=sessKey(cur.day,cur.sess);
   const s=getSession(key);
   if(editingMov!=null&&s.movimientos[editingMov]){
-    s.movimientos[editingMov]={concepto,canal,nvta,pago,tipo:mTipo,monto};
+    s.movimientos[editingMov]=Object.assign(s.movimientos[editingMov].id?{id:s.movimientos[editingMov].id}:{},{concepto,canal,nvta,pago,tipo:mTipo,monto});
     cancelMovEdit();toast('Movimiento actualizado');
   }else{
     s.movimientos.push({concepto,canal,nvta,pago,tipo:mTipo,monto});
@@ -1505,11 +1663,15 @@ function bind(){
     const ed=e.target.closest('.edit');
     if(ed){startEditMov(Number(ed.dataset.i));return;}
     const b=e.target.closest('.del');if(!b)return;
-    const key=sessKey(cur.day,cur.sess);getSession(key).movimientos.splice(Number(b.dataset.i),1);
+    if(!puedeCargar()){avisoSoloHoy();return;}
+    const key=sessKey(cur.day,cur.sess),lista=getSession(key).movimientos,mv=lista[Number(b.dataset.i)];
+    if(!mv||!confirm(`¿Borrar ${mv.concepto}${mv.nvta?' N° '+mv.nvta:''} por ${money(mv.monto)}?`))return;
+    const pos=lista.indexOf(mv);if(pos<0)return;lista.splice(pos,1);
     cancelMovEdit();save();renderDiario();
   };
   document.getElementById('denomInputs').oninput=e=>{
     const inp=e.target.closest('input[data-d]');if(!inp)return;
+    if(!puedeCargar()){avisoSoloHoy();return;}
     const d=inp.dataset.d;const key=sessKey(cur.day,cur.sess);const s=getSession(key);
     s.cierre[d]=parseNum(inp.value);
     document.getElementById('dt_'+d).textContent=money(d*s.cierre[d]);
@@ -1522,17 +1684,19 @@ function bind(){
     save();
   };
   document.getElementById('aperturaMontoInput').oninput=e=>{
-    state.aperturaMonto=parseNum(e.target.value);save();renderDiario();renderMensual();
+    state.aperturaMonto=parseNum(e.target.value);delete state.aperturaPend;save();renderDiario();renderMensual();
   };
   document.getElementById('aperturaInputs').oninput=e=>{
     const inp=e.target.closest('input[data-ad]');if(!inp)return;
-    const d=inp.dataset.ad;state.apertura[d]=parseNum(inp.value);
+    const d=inp.dataset.ad;state.apertura[d]=parseNum(inp.value);delete state.aperturaPend;
     document.getElementById('at_'+d).textContent=money(d*state.apertura[d]);
     document.getElementById('aperturaTot').textContent=money(denomTotal(state.apertura));
     save();renderDiario();renderMensual();
   };
 
-  document.getElementById('periodoSel').onchange=e=>{store.activo=e.target.value;state=store.periodos[store.activo];cancelMovEdit();cancelAdminEdit();cur={day:defaultDayForState(),sess:'M'};save();renderAll();switchView('diario');};
+  document.getElementById('periodoSel').onchange=e=>{store.activo=e.target.value;state=store.periodos[store.activo];cancelMovEdit();cancelAdminEdit();cur={day:defaultDayForState(),sess:'M'};guardarVista();renderAll();switchView('diario');};
+  const apGuardar=()=>{const v=document.getElementById('apMonto').value.trim();if(!v){toast('Poné el monto (puede ser 0)');return;}state.aperturaMonto=parseNum(v);delete state.aperturaPend;document.getElementById('apMonto').value='';save();renderAll();toast('Caja inicial guardada');};
+  document.getElementById('apGuardar').onclick=apGuardar;document.getElementById('apMonto').onkeydown=e=>{if(e.key==='Enter')apGuardar();};
   document.getElementById('newPeriodo').onclick=newPeriodo;
   document.getElementById('exportBtn').onclick=exportXlsx;
   document.getElementById('backupBtn').onclick=backupJson;
@@ -1546,7 +1710,9 @@ function bind(){
     const ed=e.target.closest('.edit');
     if(ed){startEditAdmin(Number(ed.dataset.i));return;}
     const b=e.target.closest('.del');if(!b)return;
-    getAdmin().splice(Number(b.dataset.i),1);cancelAdminEdit();save();renderAdmin();
+    if(!(currentUser&&currentUser.role==='admin'))return;
+    const av=getAdmin()[Number(b.dataset.i)];if(!av||!confirm(`¿Borrar ${av.concepto} por ${money(av.monto)}?`))return;
+    const ap=getAdmin().indexOf(av);if(ap<0)return;getAdmin().splice(ap,1);cancelAdminEdit();save();renderAdmin();
   };
   document.getElementById('aMonto').onkeydown=e=>{if(e.key==='Enter')addAdmin();else if(e.key==='Escape'&&editingAdmin!=null){cancelAdminEdit();document.getElementById('aMonto').value='';document.getElementById('aDetalle').value='';renderAdmin();}};
   document.querySelectorAll('#statScopeSeg button').forEach(b=>b.onclick=()=>{statScope=b.dataset.sc;renderStats();});
@@ -1591,16 +1757,17 @@ function bind(){
     if(e.key!==LS_KEY||!e.newValue)return;
     try{const incoming=JSON.parse(e.newValue);
       if(incoming&&incoming.updatedAt&&incoming.updatedAt!==((store&&store.updatedAt)||0)){
-        store=incoming;normalizeStore(false);
-        if(currentUser&&store.users[currentUser.name]){setCurrent(currentUser.name);applyPermissions();renderAll();}
+        store=incoming;normalizeStore();
+        const v=state&&claveDe(state);store.activo=store.periodos[v]?v:store.activo;state=store.periodos[store.activo];if(currentUser)renderConservandoFoco();
       }
     }catch(err){}
   });
   document.addEventListener('visibilitychange',()=>{
-    if(document.hidden){if(pushPending)doPush();}
+    if(document.hidden){if(cloudReady&&sucio())doPush();}
     else if(cloudEnabled())cloudPull();
   });
-  window.addEventListener('pagehide',flushPush);
+  let diaVisto=new Date().getDate();
+  setInterval(()=>{const d=new Date().getDate();if(d!==diaVisto&&currentUser&&cloudEnabled()&&!enviando){diaVisto=d;renderDiario();cloudPull();}},60000);
 }
 function seedJunio(){
   if(!confirm('Precargar los datos reales de Junio 2026. Si ya cargaste datos en ese mes, se reemplazan. ¿Seguir?'))return;
