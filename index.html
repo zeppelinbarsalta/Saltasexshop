@@ -262,6 +262,7 @@ tr:last-child td{border-bottom:none}
     </div>
     <div class="panel" id="avisoDia" style="display:none;margin-bottom:16px;color:var(--g2)">Solo lectura: podés cargar y borrar en hoy y ayer. Los días anteriores los cambia un administrador.</div>
 
+    <div class="panel" id="avisoArqueo" style="display:none;margin-bottom:16px;border-color:var(--neg)"></div>
     <div class="kpis" style="margin-bottom:16px">
       <div class="kpi accent"><div class="lbl">Ventas turno</div><div class="val" id="kVentas">$0</div></div>
       <div class="kpi"><div class="lbl">Egresos turno</div><div class="val" id="kEgresos">$0</div></div>
@@ -303,6 +304,10 @@ tr:last-child td{border-bottom:none}
           <button class="btn" id="addMov" style="width:100%;padding:10px 0">Agregar</button>
         </div>
       </div>
+      <div class="mform" style="grid-template-columns:2fr 1fr;margin-top:10px">
+        <div><label class="fld">Detalle</label><input id="mDetalle" type="text" placeholder="proveedor / motivo (opcional)"></div>
+        <div><label class="fld">Comprobante</label><select id="mComp"></select></div>
+      </div>
       <div class="hint">Ventas = Entra · gastos y retiros = Sale. Podés cambiar el tipo para devoluciones/ajustes. Enter agrega.</div>
     </div>
 
@@ -330,7 +335,7 @@ tr:last-child td{border-bottom:none}
         </table>
       </div>
       <div class="col panel">
-        <h3>Arqueo de caja (efectivo)</h3>
+        <h3>Arqueo de cierre (efectivo) <span id="badgeCierre"></span></h3>
         <div class="arqueo">
           <div>
             <div class="denom">
@@ -348,9 +353,31 @@ tr:last-child td{border-bottom:none}
               <div class="dl">Diferencia</div>
               <div class="dv" id="arqDif">$0</div>
             </div>
-            <div class="hint">La caja inicial de cada turno se hereda del cierre de la turno anterior.</div>
+            <div class="hint">La caja inicial es la contada en la apertura. Si no se contó, se hereda del cierre anterior.</div>
           </div>
         </div>
+      </div>
+    </div>
+
+    <div class="row" style="margin-top:16px">
+      <div class="col panel">
+        <h3>Arqueo de apertura (efectivo) <span id="badgeInicio"></span></h3>
+        <div class="arqueo">
+          <div class="denom">
+            <span class="dh">Nominación</span><span class="dh" style="text-align:center">Cant.</span><span class="dh" style="text-align:right">Total</span>
+            <div id="inicioInputs" style="display:contents"></div>
+          </div>
+          <div>
+            <div class="arqline"><span class="mut">Esperado (cierre anterior)</span><b id="iniEsp">$0</b></div>
+            <div class="arqline"><span>Contado al abrir</span><b id="iniCont">$0</b></div>
+            <div class="diffbox"><div class="dl">Diferencia de apertura</div><div class="dv" id="iniDif">—</div></div>
+            <div class="hint">Contá la caja al empezar el turno. Si falta o sobra algo, queda separado de lo que pase en tu turno.</div>
+          </div>
+        </div>
+      </div>
+      <div class="col panel" style="max-width:420px">
+        <h3>Notas del turno</h3>
+        <textarea id="notaTurno" class="sel" style="width:100%;min-height:150px;resize:vertical;font:inherit" placeholder="Observaciones, pendientes, incidentes…"></textarea>
       </div>
     </div>
 
@@ -426,6 +453,7 @@ tr:last-child td{border-bottom:none}
       <h3>Resumen por categoría (administración)</h3>
       <div id="adminCat"></div>
     </div>
+    <div class="panel" id="ctasPanel" style="margin-top:16px"></div>
   </section>
 
   <!-- ================= MENSUAL ================= -->
@@ -460,14 +488,16 @@ tr:last-child td{border-bottom:none}
         </table>
       </div>
       <div class="arqline" style="margin-top:6px"><span>Crédito fiscal IVA del mes (Factura A)</span><b id="mIvaCredito" style="color:var(--magenta)">$0</b></div>
-      <div class="hint">El IVA se discrimina solo en Factura A (21% sobre el neto). Factura C, Presupuesto y el resto se toman sin IVA (neto = total). Se calcula sobre los gastos cargados en Administración.</div>
+      <div class="hint">El IVA se discrimina solo en Factura A (21% sobre el neto). Factura C, Presupuesto y el resto se toman sin IVA (neto = total). Se calcula sobre los gastos de Administración y los de Diario que tengan comprobante.</div>
     </div>
+
+    <div class="panel" id="fiscalPanel" style="margin-top:16px"></div>
 
     <div class="panel" style="margin-top:16px">
       <h3>Saldo diario</h3>
       <div style="overflow-x:auto">
         <table>
-          <thead><tr><th>Turno</th><th class="num">Ventas</th><th class="num">Egresos</th><th class="num">Saldo acum.</th><th class="num">Dif. arqueo</th></tr></thead>
+          <thead><tr><th>Turno</th><th class="num">Ventas</th><th class="num">Egresos</th><th class="num">Saldo acum.</th><th class="num">Dif. apertura</th><th class="num">Dif. cierre</th><th>Notas</th></tr></thead>
           <tbody id="mDaily"></tbody>
         </table>
       </div>
@@ -598,6 +628,7 @@ tr:last-child td{border-bottom:none}
     <div class="panel" style="margin-top:16px">
       <h3>Categorías de conceptos</h3>
       <p class="hint" style="margin-bottom:14px">Agregá o quitá ítems en cada grupo. No se puede eliminar un ítem que ya tenga movimientos cargados.</p>
+      <div id="provInfo" class="hint" style="margin-bottom:14px"></div>
       <div id="catEditor"></div>
     </div>
   </section>
@@ -796,7 +827,7 @@ function canon(x){
   return JSON.stringify(x===undefined?null:x);
 }
 function esObj(x){return x&&typeof x==='object'&&!Array.isArray(x);}
-function sesVacia(s){return !s||(!(s.movimientos||[]).length&&!Object.keys(s.cierre||{}).some(d=>Number(s.cierre[d])>0));}
+function sesVacia(s){return !s||(!(s.movimientos||[]).length&&!s.nota&&![s.cierre,s.inicio].some(c=>Object.keys(c||{}).some(d=>Number(c[d])>0)));}
 function esencia(st){ // lo comparable: sin versión, sin mes visto y sin turnos vacíos
   const o=clon(st);delete o.updatedAt;delete o.activo;
   Object.values(o.periodos||{}).forEach(p=>Object.keys(p.sessions||{}).forEach(k=>{if(sesVacia(p.sessions[k]))delete p.sessions[k];}));
@@ -848,6 +879,8 @@ function combinar(base,local,nube,soloSumar){
     out.config=Object.assign({},cr,{payments:lista3(cb.payments,cl.payments,cr.payments),canales:lista3(cb.canales,cl.canales,cr.canales),clasif:valor3(cb.clasif,cl.clasif,cr.clasif)});
     out.config.cats=cr.cats.map(g=>{const de=c=>((c.cats||[]).find(x=>x.group===g.group)||{items:[]}).items;return {group:g.group,items:lista3(de(cb),de(cl),g.items)};});
     out.users=valor3(b.users,l.users,r.users);
+    if(l.ctas||r.ctas)out.ctas=lista3(b.ctas,l.ctas,r.ctas);
+    ['fiscal','ctaBarDesde'].forEach(q=>{const v=valor3(b[q],l[q],r[q]);if(v!==undefined)out[q]=v;});
   }
   Object.keys(l.periodos||{}).forEach(k=>{
     const pl=l.periodos[k],pr=out.periodos[k];
@@ -868,7 +901,8 @@ function combinar(base,local,nube,soloSumar){
     claves.forEach(t=>{
       const sl=(pl.sessions||{})[t]||{movimientos:[],cierre:{}},sr=pr.sessions[t]||{movimientos:[],cierre:{}},sb=(pb.sessions||{})[t]||{movimientos:[],cierre:{}};
       const cierre=soloSumar?(sesVacia({cierre:sr.cierre})?sl.cierre:sr.cierre):valor3(sb.cierre||{},sl.cierre||{},sr.cierre||{});
-      pr.sessions[t]=Object.assign({},sr,{movimientos:lista3(soloSumar?inter(sl.movimientos,sr.movimientos):sb.movimientos,sl.movimientos,sr.movimientos),cierre:cierre||{}});
+      const extra={};['inicio','nota'].forEach(q=>{const v=soloSumar?(sr[q]||sl[q]):valor3(sb[q],sl[q],sr[q]);if(v!==undefined)extra[q]=v;});
+      pr.sessions[t]=Object.assign({},sr,extra,{movimientos:lista3(soloSumar?inter(sl.movimientos,sr.movimientos):sb.movimientos,sl.movimientos,sr.movimientos),cierre:cierre||{}});
     });
   });
   return pagoAPosicion(out);
@@ -908,7 +942,7 @@ function integrar(remote,basePrev){
   if(esencia(store)!==antes&&currentUser)renderConservandoFoco();
 }
 function renderConservandoFoco(){
-  const a=document.activeElement,at=a&&['data-d','data-ad'].find(x=>a.hasAttribute&&a.hasAttribute(x));
+  const a=document.activeElement,at=a&&['data-d','data-ad','data-i'].find(x=>a.hasAttribute&&a.hasAttribute(x));
   const q=at?`#${a.closest('[id]').id===a.id?'':a.parentElement.id} input[${at}="${a.getAttribute(at)}"]`:null;
   // si se estaba editando y la lista cambió, se corta la edición y se limpia el formulario (para no cargarlo dos veces)
   if(editingMov!=null){document.getElementById('mMonto').value='';document.getElementById('mNVta').value='';toast('Otro equipo guardó cambios: volvé a abrir la edición');}
@@ -1027,7 +1061,7 @@ function renderAvisos(){
   const n=document.getElementById('avisoDia'),ap=document.getElementById('avisoApertura'),ok=puedeCargar();
   n.style.display=ok?'none':'';
   document.getElementById('addMov').disabled=!ok;document.getElementById('addMov').style.opacity=ok?1:.4;
-  document.querySelectorAll('#denomInputs input').forEach(i=>i.disabled=!ok);
+  document.querySelectorAll('#denomInputs input,#inicioInputs input,#notaTurno').forEach(i=>i.disabled=!ok);
   document.querySelectorAll('#movBody .del').forEach(b=>b.style.display=ok?'':'none');
   const pend=!!state.aperturaPend&&ok;ap.style.display=pend?'':'none';
   if(pend)document.getElementById('apMes').textContent=state.mes+' '+state.anio;
@@ -1057,7 +1091,8 @@ function calcSession(key){
   const ventas=movs.filter(m=>m.tipo==='E'&&INGRESO_CONCEPTS.includes(m.concepto)).reduce((a,m)=>a+m.monto,0);
   const otrosIng=movs.filter(m=>m.tipo==='E'&&!INGRESO_CONCEPTS.includes(m.concepto)).reduce((a,m)=>a+m.monto,0);
   const egresos=movs.filter(m=>m.tipo==='S').reduce((a,m)=>a+m.monto,0);
-  const cajaIni=cajaInicialTotal(key);
+  const heredada=cajaInicialTotal(key),contadoIni=denomTotal(s.inicio||{});
+  const cajaIni=contadoIni>0?contadoIni:heredada, difIni=contadoIni>0?contadoIni-heredada:null;
   // por cuenta
   const cuenta=PAYMENTS.map((p,i)=>{
     const ing=movs.filter(m=>m.tipo==='E'&&m.pago===i).reduce((a,m)=>a+m.monto,0);
@@ -1079,7 +1114,7 @@ function calcSession(key){
     cats[c]=sale-entra;
   });
   const saldoCaja=cajaIni+ventas+otrosIng-egresos;
-  return {ventas,otrosIng,egresos,cajaIni,cuenta,ingEfvo,egrEfvo,esperado,contado,arqueado,dif,cats,saldoCaja};
+  return {ventas,otrosIng,egresos,cajaIni,cuenta,ingEfvo,egrEfvo,esperado,contado,arqueado,dif,cats,saldoCaja,heredada,contadoIni,difIni};
 }
 function calcMonth(){
   const keys=orderedKeys();
@@ -1092,11 +1127,11 @@ function calcMonth(){
     const s=state.sessions[k];
     if(!s||(!s.movimientos.length&&denomTotal(s.cierre||{})===0)) return;
     const c=calcSession(k);
-    ventas+=c.ventas; egresos+=c.egresos; dif+=c.dif;
+    ventas+=c.ventas; egresos+=c.egresos; dif+=c.dif+(c.difIni||0);
     c.cuenta.forEach((cu,i)=>{cuenta[i].ing+=cu.ing;cuenta[i].egr+=cu.egr;});
     CAT_ITEMS.forEach(cat=>cats[cat]+=c.cats[cat]);
     saldoAcum+=(c.ventas+c.otrosIng-c.egresos);
-    daily.push({key:k,ventas:c.ventas,egresos:c.egresos,saldo:saldoAcum,dif:c.arqueado?c.dif:null});
+    daily.push({key:k,ventas:c.ventas,egresos:c.egresos,saldo:saldoAcum,dif:c.arqueado?c.dif:null,difIni:c.difIni,nota:s.nota||''});
   });
   // Integrar administración: por cuenta (forma de pago), en categorías y en egresos
   const ad=calcAdmin();
@@ -1140,6 +1175,7 @@ function fillSelectors(){
   if(!mp.options.length){mp.innerHTML=PAYMENTS.map((p,i)=>`<option value="${i}">${p}</option>`).join('');}
   const mca=document.getElementById('mCanal');
   if(!mca.options.length){mca.innerHTML='<option value="">—</option>'+CANALES.map(c=>`<option value="${c}">${c}</option>`).join('');}
+  const mcm=document.getElementById('mComp');if(!mcm.options.length)mcm.innerHTML=COMPROBANTES.map(c=>`<option>${c}</option>`).join('');
 }
 function autoTipo(){
   const c=document.getElementById('mConcepto').value;
@@ -1177,7 +1213,7 @@ function renderDiario(){
     tb.innerHTML=s.movimientos.map((m,i)=>{
       run+=(m.tipo==='E'?m.monto:-m.monto);
       return `<tr${editingMov===i?' style="background:#2a0f28"':''}>
-        <td>${m.concepto}${m.tipo==='E'&&!INGRESO_CONCEPTS.includes(m.concepto)?' <span class="chip">ajuste+</span>':''}</td>
+        <td>${m.concepto}${m.tipo==='E'&&!INGRESO_CONCEPTS.includes(m.concepto)?' <span class="chip">ajuste+</span>':''}${m.comprobante?` <span class="chip">${escH(m.comprobante)}</span>`:''}${m.detalle?`<div class="mut" style="font-size:12px">${escH(m.detalle)}</div>`:''}</td>
         <td class="mut">${m.canal?`<span class="chip">${m.canal}</span>`:'—'}</td>
         <td class="mut">${m.nvta||'—'}</td>
         <td><span class="chip">${PAYMENTS[m.pago]}</span></td>
@@ -1208,6 +1244,7 @@ function renderDiario(){
   ad.textContent=c.arqueado?money(c.dif):'—';
   ad.className='dv '+(!c.arqueado?'mut':(c.dif===0?'pos':(c.dif<0?'neg':'warnc')));
 
+  renderApertura(s,c);
   // categorias sesion
   renderCatBlock('catSession',c.cats,c.ventas,false);
   renderAvisos();
@@ -1260,11 +1297,12 @@ function renderMensual(){
     +`<tr style="font-weight:500;border-top:1px solid var(--line)"><td>Total</td><td class="num mut"></td><td class="num">${money(totT)}</td><td class="num">${money(totN)}</td><td class="num">${money(totI)}</td></tr>`;
   document.getElementById('mIvaCredito').textContent=money((comp['Factura A']&&comp['Factura A'].iva)||0);
   const dd=document.getElementById('mDaily');
-  if(!m.daily.length){dd.innerHTML='<tr><td colspan="5" class="empty">Sin turnos con datos</td></tr>';}
+  if(!m.daily.length){dd.innerHTML='<tr><td colspan="7" class="empty">Sin turnos con datos</td></tr>';}
   else dd.innerHTML=m.daily.map(r=>`
     <tr><td>${r.key}</td><td class="num">${money(r.ventas)}</td><td class="num neg">${r.egresos?money(r.egresos):'—'}</td>
     <td class="num">${money(r.saldo)}</td>
-    <td class="num ${r.dif===null?'mut':(r.dif===0?'pos':(r.dif<0?'neg':'warnc'))}">${r.dif===null?'—':money(r.dif)}</td></tr>`).join('');
+    ${[r.difIni,r.dif].map(d=>`<td class="num ${d===null?'mut':(d===0?'pos':(d<0?'neg':'warnc'))}">${d===null?'—':money(d)}</td>`).join('')}<td class="mut" style="font-size:12px;max-width:260px">${escH(r.nota)}</td></tr>`).join('');
+  renderFiscal();
 }
 
 /* ---------- Render: ajustes ---------- */
@@ -1340,7 +1378,7 @@ function calcAdmin(){
 }
 function calcComprobantes(){
   const r={};
-  (state.admin||[]).forEach(m=>{
+  (state.admin||[]).concat(Object.values(state.sessions||{}).flatMap(s=>(s.movimientos||[]).filter(m=>m.comprobante))).forEach(m=>{
     if(m.tipo!=='S')return;
     const comp=m.comprobante||'Sin comprobante';
     if(!r[comp])r[comp]={total:0,neto:0,iva:0,n:0};
@@ -1398,6 +1436,7 @@ function renderAdmin(){
   }
   const mm=calcMonth();
   renderCatBlock('adminCat',c.cats,mm.ventas,true);
+  renderCtas();
 }
 function addAdmin(){
   if(!(currentUser&&currentUser.role==='admin')){toast('Administración la carga un administrador');return;}
@@ -1554,7 +1593,7 @@ function renderStatsAnio(){
   const extra=`<div class="arqline"><span class="mut">Equilibrio mensual prom.</span><b>${st.be!==null&&pers.length?money(st.be/pers.length):'—'}</b></div>`;
   const tbl=pers.map((p,i)=>{const stM=fromAgg(aggs[i]);return `<tr><td>${p.mes}</td><td class="num">${money(aggs[i].ventas)}</td><td class="num neg">${aggs[i].egresos?money(aggs[i].egresos):'—'}</td><td class="num ${stM.resultado>=0?'pos':'neg'}">${money(stM.resultado)}</td><td class="num mut">${pctOf(stM.resultado,aggs[i].ventas)}</td></tr>`;}).join('')||'<tr><td colspan="5" class="empty">Sin datos en el año</td></tr>';
   document.getElementById('statBody').innerHTML=
-    barPanel('Ventas por mes',ventasMes)+barPanel('Egresos por mes',egresosMes,'#ff5a6e')+
+    barPanel('Ventas por mes',ventasMes)+compAnioHTML(pers,aggs)+barPanel('Egresos por mes',egresosMes,'#ff5a6e')+
     `<div class="statAuto" style="margin-top:16px">${donutPanel('Ventas por canal (año)',canalAgg(pers))}${donutPanel('Ventas por método (año)',metodoSeries(agg))}${donutPanel('Egresos por grupo (año)',grupoSeries(agg.cats))}</div>`+
     `<div class="stat2" style="margin-top:16px">${costStructureHTML(st)}${breakEvenHTML(st,extra,'año')}</div>`+
     `<div class="panel" style="margin-top:16px"><h3>Resumen por mes</h3><div style="overflow-x:auto"><table><thead><tr><th>Mes</th><th class="num">Ventas</th><th class="num">Egresos</th><th class="num">Resultado</th><th class="num">%</th></tr></thead><tbody>${tbl}</tbody></table></div></div>`;
@@ -1659,6 +1698,161 @@ function setAdminPass(){
   store.users.admin.pass=hashPass(p);document.getElementById('adminPass').value='';save();toast('Clave de administrador actualizada');
 }
 
+/* ---------- Apertura, notas y avisos de arqueo ---------- */
+function escH(s){return String(s==null?'':s).replace(/[&<>"]/g,c=>'&#'+c.charCodeAt(0)+';');}
+function badge(id,ok){const e=document.getElementById(id);e.textContent=ok?'✓ Arqueado':'Falta arqueo';e.className='chip';e.style.color=ok?'var(--pos)':'var(--neg)';e.style.borderColor=ok?'var(--pos)':'var(--neg)';}
+function renderApertura(s,c){
+  const ini=s.inicio||{};
+  document.getElementById('inicioInputs').innerHTML=DENOMS.map(d=>`<span class="dv">$${AR.format(d)}</span><input type="text" inputmode="numeric" data-i="${d}" value="${ini[d]||''}" placeholder="0"><span class="tot">${money(d*(ini[d]||0))}</span>`).join('');
+  document.getElementById('iniEsp').textContent=money(c.heredada);document.getElementById('iniCont').textContent=c.contadoIni?money(c.contadoIni):'—';
+  const e=document.getElementById('iniDif');e.textContent=c.difIni===null?'—':money(c.difIni);e.className='dv '+(c.difIni===null?'mut':(c.difIni===0?'pos':(c.difIni<0?'neg':'warnc')));
+  badge('badgeInicio',c.contadoIni>0);badge('badgeCierre',c.arqueado);
+  const nt=document.getElementById('notaTurno');if(document.activeElement!==nt||nt.dataset.k!==state.anio+state.mes+cur.day+cur.sess)nt.value=s.nota||'';nt.dataset.k=state.anio+state.mes+cur.day+cur.sess;
+  const ks=orderedKeys(),i=ks.indexOf(sessKey(cur.day,cur.sess)),f=ks.slice(Math.max(0,i-6),i).filter(k=>{const x=state.sessions[k];return x&&(x.movimientos||[]).length&&!denomTotal(x.cierre||{});});
+  const av=document.getElementById('avisoArqueo');av.style.display=f.length?'':'none';
+  av.innerHTML=f.length?'<b>Falta arqueo de cierre:</b> '+f.map(k=>'día '+k.slice(0,-1)+' turno '+k.slice(-1)).join(' · '):'';
+}
+/* ---------- Comparación con el año anterior ---------- */
+function compAnioHTML(pers,aggs){
+  const y=Number(state.anio),prev=periodosOfYear(y-1),pa=prev.map(monthAgg);
+  if(!prev.length)return `<div class="panel" style="margin-top:16px"><h3>Comparación con ${y-1}</h3><div class="empty">Todavía no hay meses de ${y-1} cargados. La comparación aparece sola cuando haya.</div></div>`;
+  let a=0,b=0;const filas=pers.map((p,i)=>{const j=prev.findIndex(q=>q.mes===p.mes);if(j<0)return '';const v=aggs[i].ventas,w=pa[j].ventas;a+=v;b+=w;const d=w?(v-w)/w:null;
+    return `<tr><td>${p.mes}</td><td class="num">${money(v)}</td><td class="num mut">${money(w)}</td><td class="num ${d===null?'mut':(d>=0?'pos':'neg')}">${d===null?'—':(d>=0?'+':'')+pct(d)}</td></tr>`;}).join('');
+  return `<div class="panel" style="margin-top:16px"><h3>Comparación con ${y-1}</h3><table><thead><tr><th>Mes</th><th class="num">Ventas ${y}</th><th class="num">Ventas ${y-1}</th><th class="num">Variación</th></tr></thead><tbody>${filas||'<tr><td colspan="4" class="empty">Sin meses en común</td></tr>'}${b?`<tr style="font-weight:500"><td>Meses en común</td><td class="num">${money(a)}</td><td class="num">${money(b)}</td><td class="num ${a>=b?'pos':'neg'}">${(a>=b?'+':'')+pct((a-b)/b)}</td></tr>`:''}</tbody></table></div>`;
+}
+/* ---------- Cuentas corrientes ----------
+   store.ctas = [{id,fecha,persona,signo,monto,detalle}] · signo 1: le dimos (nos debe) · -1: nos dio / devolvió.
+   El bar suma solo lo cargado en "Pagos/Prestamos/Bar" desde el mes elegido (store.ctaBarDesde). No tocan caja ni resultado. */
+const CTA_BAR='Zeppelin Bar',CONC_BAR='Pagos/Prestamos/Bar';let ctaSel=null;
+function ctaBarDesde(){return store.ctaBarDesde||'2026-12';}
+function ctasMovs(){
+  const out=(store.ctas||[]).map(x=>Object.assign({},x));
+  Object.keys(store.periodos).filter(k=>k>=ctaBarDesde()).forEach(k=>{const p=store.periodos[k],f=(m,d)=>{if(m.concepto===CONC_BAR)out.push({fecha:k+'-'+String(d||1).padStart(2,'0'),persona:CTA_BAR,signo:m.tipo==='S'?1:-1,monto:m.monto,detalle:m.detalle||(m.tipo==='S'?'Salida de caja':'Devolución'),auto:true});};
+    Object.keys(p.sessions||{}).forEach(t=>(p.sessions[t].movimientos||[]).forEach(m=>f(m,t.slice(0,-1))));(p.admin||[]).forEach(m=>f(m,m.dia));});
+  return out.sort((a,b)=>String(b.fecha).localeCompare(String(a.fecha)));
+}
+function renderCtas(){
+  const el=document.getElementById('ctasPanel');if(!el)return;const adm=currentUser&&currentUser.role==='admin';el.style.display=adm?'':'none';if(!adm)return;
+  const L=ctasMovs(),S={};S[CTA_BAR]=0;L.forEach(x=>S[x.persona]=(S[x.persona]||0)+x.signo*x.monto);
+  const v=id=>{const e=document.getElementById(id);return e?e.value:'';},g={p:v('ctaPer'),s:v('ctaSigno'),m:v('ctaMonto'),d:v('ctaDet'),f:v('ctaFecha')};
+  const hoy=claveMes(new Date())+'-'+String(new Date().getDate()).padStart(2,'0');
+  el.innerHTML=`<h3>Cuentas corrientes</h3>
+  <table><thead><tr><th>Cuenta</th><th class="num">Saldo</th><th></th><th></th></tr></thead><tbody>${Object.keys(S).map(p=>`<tr><td>${escH(p)}</td><td class="num ${S[p]>0?'warnc':(S[p]<0?'neg':'pos')}">${money(Math.abs(S[p]))}</td><td class="mut">${S[p]>0?'nos debe':(S[p]<0?'le debemos':'al día')}</td><td class="num"><button class="btn ghost sm" data-ctaver="${escH(p)}">${ctaSel===p?'Ocultar':'Ver'}</button></td></tr>`).join('')}</tbody></table>
+  ${ctaSel?`<div style="margin-top:12px;overflow-x:auto"><table><thead><tr><th>Fecha</th><th>Detalle</th><th class="num">Le dimos</th><th class="num">Nos dio</th><th></th></tr></thead><tbody>${L.filter(x=>x.persona===ctaSel).map(x=>`<tr><td class="mut">${x.fecha.split('-').reverse().join('/')}</td><td>${escH(x.detalle)}${x.auto?' <span class="chip">desde la caja</span>':''}</td><td class="num">${x.signo>0?money(x.monto):''}</td><td class="num pos">${x.signo<0?money(x.monto):''}</td><td class="num">${x.auto?'':`<button class="del" data-ctadel="${x.id}">×</button>`}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">Sin movimientos</td></tr>'}</tbody></table></div>`:''}
+  <div class="mform" style="grid-template-columns:1.2fr 1.1fr 1fr 1fr 1.3fr auto;margin-top:14px">
+    <div><label class="fld">Cuenta</label><input id="ctaPer" type="text" list="ctaLista" placeholder="persona o empresa"><datalist id="ctaLista">${Object.keys(S).map(p=>`<option value="${escH(p)}">`).join('')}</datalist></div>
+    <div><label class="fld">Movimiento</label><select id="ctaSigno"><option value="1">Le dimos / nos debe</option><option value="-1">Nos dio / devolvió</option></select></div>
+    <div><label class="fld">Fecha</label><input id="ctaFecha" type="date"></div>
+    <div><label class="fld">Monto</label><input id="ctaMonto" type="text" inputmode="numeric" placeholder="0"></div>
+    <div><label class="fld">Detalle</label><input id="ctaDet" type="text" placeholder="opcional"></div>
+    <div><button class="btn" id="ctaAdd" style="width:100%;padding:10px 0">Agregar</button></div></div>
+  <div class="hint">La cuenta del bar suma sola lo cargado en "${CONC_BAR}" desde <select id="ctaDesde" class="sel" style="padding:3px 6px;font-size:12px">${Object.keys(store.periodos).sort().map(k=>`<option value="${k}"${k===ctaBarDesde()?' selected':''}>${store.periodos[k].mes} ${store.periodos[k].anio}</option>`).join('')}</select>. Las devoluciones se cargan acá, o en Diario con ese concepto y tipo "Entra": en un solo lugar. Estas cuentas no cambian la caja ni el resultado.</div>`;
+  document.getElementById('ctaPer').value=g.p;document.getElementById('ctaSigno').value=g.s||'1';document.getElementById('ctaMonto').value=g.m;document.getElementById('ctaDet').value=g.d;document.getElementById('ctaFecha').value=g.f||hoy;
+}
+function bindCtas(){
+  const el=document.getElementById('ctasPanel');
+  el.onclick=e=>{
+    const v=e.target.closest('[data-ctaver]'),d=e.target.closest('[data-ctadel]');
+    if(v){ctaSel=ctaSel===v.dataset.ctaver?null:v.dataset.ctaver;renderCtas();return;}
+    if(d){const x=(store.ctas||[]).find(q=>q.id===d.dataset.ctadel);if(x&&confirm(`¿Borrar ${money(x.monto)} de ${x.persona}?`)){store.ctas=store.ctas.filter(q=>q!==x);save();renderCtas();}return;}
+    if(e.target.id!=='ctaAdd')return;
+    const g=i=>document.getElementById(i).value.trim(),monto=parseNum(g('ctaMonto')),nom=g('ctaPer'),fecha=g('ctaFecha');
+    if(!nom){toast('Poné la cuenta');return;}if(!monto){toast('Ingresá un monto');return;}if(!fecha){toast('Poné la fecha');return;}
+    const ya=[CTA_BAR].concat((store.ctas||[]).map(q=>q.persona)).find(q=>q.toLowerCase()===nom.toLowerCase());
+    if(!store.ctas)store.ctas=[];
+    store.ctas.push({id:Date.now().toString(36)+Math.random().toString(36).slice(2,8),fecha,persona:ya||nom,signo:Number(g('ctaSigno')),monto,detalle:g('ctaDet')});
+    document.getElementById('ctaMonto').value='';document.getElementById('ctaDet').value='';ctaSel=ya||nom;save();renderCtas();toast('Movimiento agregado');
+  };
+  el.onchange=e=>{if(e.target.id==='ctaDesde'){store.ctaBarDesde=e.target.value;save();renderCtas();}};
+}
+/* ---------- Proveedores: lista única (zeppelin-bar.com/proveedores) ----------
+   Suma a "Compras" los activos del Sex Shop que falten. Nunca saca ni renombra los que ya están. */
+const PROV_URL='https://script.google.com/macros/s/AKfycbww3YDOpbsU-YjTmxzGwZZFswKt7Odavmx4O0kP8cOBrAbYHShu8jSGsG8bhqemY89c/exec';
+function normP(s){return String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();}
+function mismoProv(item,p){const a=normP(item);return [p.nombre].concat(p.alias||[]).map(normP).some(n=>n&&(n===a||n.startsWith(a+' ')||a.startsWith(n+' ')));}
+async function syncProveedores(){
+  const el=document.getElementById('provInfo');if(!currentUser||currentUser.role!=='admin'||!baseGet())return;
+  try{
+    const j=await fetch(PROV_URL,{method:'POST',headers:{'Content-Type':'text/plain;charset=utf-8'},body:JSON.stringify({token:ZPP_TOKEN,action:'listar',negocio:'sexshop'})}).then(r=>r.json());
+    if(!j||!j.ok||!Array.isArray(j.data))throw 0;
+    const g=store.config.cats.find(x=>x.group==='Compras'),act=j.data.filter(p=>p.activo!==false&&normP(p.nombre).length>2);
+    const nuevos=act.filter(p=>!CAT_ITEMS.some(i=>mismoProv(i,p))).map(p=>p.nombre);
+    nuevos.forEach(n=>{g.items.push(n);store.config.clasif[n]='COGS';});if(nuevos.length)applyCatChange();
+    const fuera=g.items.filter(i=>!['otros','pilas'].includes(normP(i))&&!act.some(p=>mismoProv(i,p)));
+    el.innerHTML='Compras toma los proveedores de <a href="/proveedores/" target="_blank" style="color:var(--magenta)">zeppelin-bar.com/proveedores</a>: '+act.length+' activos'+(nuevos.length?', se sumaron '+nuevos.map(escH).join(', '):'')+'.'+(fuera.length?' En la Caja pero no en esa lista: '+fuera.map(escH).join(', ')+'.':'');
+  }catch(e){el.textContent='No se pudo leer la lista de proveedores. La Caja sigue con los que ya tiene.';}
+}
+
+/* ---------- Previsión de IVA y Rentas (Saltashop SRL) ----------
+   IVA = débito de ventas − crédito de compras − percepciones/retenciones − saldo a favor anterior.
+   Rentas = ventas sin IVA × alícuota (3,5%) − retenciones. Con Mis Comprobantes de ARCA es exacto; sin eso, estimado con la Caja. */
+function fiscalCalc(k){
+  const p=store.periodos[k],f=store.fiscal||{},m=(f.meses||{})[k]||{},a=m.arca||null,alic=f.alic==null?3.5:Number(f.alic);
+  const r=withState(p,()=>({v:calcMonth().ventas,c:(calcComprobantes()['Factura A']||{}).iva||0}));
+  const emi=!!(a&&a.facturado!=null),rec=!!(a&&a.ivaCredito!=null),fact=emi?a.facturado:r.v;
+  const deb=emi?a.ivaDebito:fact*IVA_RATE/(1+IVA_RATE),cred=rec?a.ivaCredito:r.c,perc=Number(m.percIva)||0;
+  let ant=0,antAuto=false;if(m.saldoAnt!=null)ant=Number(m.saldoAnt);else{const [y,n]=k.split('-').map(Number),q=n===1?(y-1)+'-12':y+'-'+String(n-1).padStart(2,'0'),z=((f.meses||{})[q]||{}).arca;if(store.periodos[q]&&z&&z.facturado!=null&&z.ivaCredito!=null){ant=Math.max(0,-fiscalCalc(q).iva);antAuto=true;}}
+  const iva=deb-cred-perc-ant,neto=emi?a.netoVentas:fact/(1+IVA_RATE),det=neto*alic/100,ret=Number(m.retIibb)||0;
+  return {m,a,emi,rec,fact,deb,cred,perc,ant,antAuto,iva,neto,alic,det,ret,iibb:Math.max(0,det-ret)};
+}
+function renderFiscal(msg){
+  const el=document.getElementById('fiscalPanel');if(!el)return;const k=claveDe(state),r=fiscalCalc(k),adm=currentUser&&currentUser.role==='admin';
+  const li=(t,v,h)=>`<div class="arqline"><span>${t}${h?`<div class="hint" style="margin:2px 0 0">${h}</div>`:''}</span><b>${v}</b></div>`;
+  const inp=(q,ph)=>`<input class="sel" data-fis="${q}" type="text" inputmode="numeric" style="width:130px;text-align:right" placeholder="${ph}" value="${r.m[q]!=null?AR.format(r.m[q]):''}"${adm?'':' disabled'}>`;
+  const f=x=>x?x.split('-').reverse().join('/'):'—';
+  el.innerHTML=`<h3>Previsión de impuestos · ${state.mes} ${state.anio}</h3>
+  <div class="kpis" style="grid-template-columns:repeat(3,1fr);margin-bottom:14px"><div class="kpi"><div class="lbl">IVA a pagar</div><div class="val">${money(Math.max(0,r.iva))}</div></div><div class="kpi"><div class="lbl">Rentas</div><div class="val">${money(r.iibb)}</div></div><div class="kpi accent"><div class="lbl">Total a prever</div><div class="val">${money(Math.max(0,r.iva)+r.iibb)}</div></div></div>
+  <div class="hint" style="margin-bottom:12px;color:${r.emi&&r.rec?'var(--pos)':'var(--neg)'}">${r.a?`ARCA hasta el ${f(r.a.hasta)}: ${r.emi?r.a.nEmit+' emitidos':'faltan los emitidos'}, ${r.rec?r.a.nRec+' recibidos':'faltan los recibidos'}.`:'Sin datos de ARCA este mes: es una estimación con las ventas y las Facturas A de la Caja. Supone que se facturó todo lo vendido.'}</div>
+  ${adm?`<details style="margin-bottom:14px"${msg?' open':''}><summary style="cursor:pointer;color:var(--g2)">Actualizar con ARCA (Mis Comprobantes)</summary><p class="hint" style="margin:8px 0">Entrá a ARCA con la clave de Saltashop → Mis Comprobantes → Emitidos y Recibidos del mes → descargá Excel o CSV y subilos acá.</p>
+    <label class="hint" style="display:block">Emitidos: <input type="file" data-arca="emit" accept=".csv,.xlsx,.xls,.zip,.txt"></label><label class="hint" style="display:block">Recibidos: <input type="file" data-arca="rec" accept=".csv,.xlsx,.xls,.zip,.txt"></label><div class="hint">${escH(msg||'')}</div>${r.a?'<button class="btn ghost sm" id="arcaBorrar" style="margin-top:8px">Quitar los datos de ARCA de este mes</button>':''}</details>`:''}
+  <div class="stat2"><div><h3>IVA</h3>${li('Ventas facturadas (con IVA)',money(r.fact))}${li('Débito fiscal',money(r.deb),r.emi?'':'21% estimado')}${li('− Crédito fiscal de compras',money(r.cred),r.rec?'':'Facturas A cargadas en la Caja')}${li('− Percepciones y retenciones',inp('percIva','0'))}${li('− Saldo a favor anterior',inp('saldoAnt',AR.format(r.ant)),r.antAuto&&r.m.saldoAnt==null?'tomado del mes anterior':'')}${li(r.iva>=0?'IVA a pagar':'Saldo a favor (pasa al mes siguiente)',money(Math.abs(r.iva)))}</div>
+  <div><h3>Rentas · Actividades Económicas</h3>${li('Ventas sin IVA',money(r.neto))}${li('Alícuota %',`<input class="sel" id="fisAlic" type="text" inputmode="decimal" style="width:70px;text-align:right" value="${String(r.alic).replace('.',',')}"${adm?'':' disabled'}>`)}${li('Impuesto determinado',money(r.det))}${li('− Retenciones y percepciones',inp('retIibb','0'))}${li('Rentas a pagar',money(r.iibb))}</div></div>
+  <div class="hint">Es una previsión para guardar la plata. No incluye tasa municipal ni Ganancias. Confirmá los montos con el contador.</div>`;
+}
+function fiscalMes(){const k=claveDe(state);if(!store.fiscal)store.fiscal={meses:{}};if(!store.fiscal.meses)store.fiscal.meses={};return store.fiscal.meses[k]||(store.fiscal.meses[k]={});}
+function bindFiscal(){
+  const el=document.getElementById('fiscalPanel');
+  el.onclick=e=>{if(e.target.id==='arcaBorrar'&&confirm('¿Quitar los datos de ARCA de este mes?')){delete fiscalMes().arca;save();renderFiscal();}};
+  el.onchange=async e=>{
+    const t=e.target;if(!(currentUser&&currentUser.role==='admin'))return;
+    if(t.dataset.fis){const m=fiscalMes();if(t.value.trim()==='')delete m[t.dataset.fis];else m[t.dataset.fis]=parseNum(t.value);save();renderFiscal();return;}
+    if(t.id==='fisAlic'){const n=Number(t.value.replace(',','.'));if(n>=0&&n<20&&t.value.trim()){fiscalMes();store.fiscal.alic=n;save();}renderFiscal();return;}
+    if(!t.dataset.arca||!t.files[0])return;const k=claveDe(state);
+    try{
+      const x=arcaResumir(await arcaLeerArchivo(t.files[0]),k);if(claveDe(state)!==k)return;
+      if(!x.n)throw new Error('No hay comprobantes de '+state.mes+' en ese archivo.');
+      const m=fiscalMes(),a=Object.assign({},m.arca||{});
+      if(t.dataset.arca==='emit'){a.facturado=x.tot;a.ivaDebito=x.iva;a.netoVentas=x.neto;a.nEmit=x.n;}else{a.ivaCredito=x.iva;a.nRec=x.n;}
+      if(!a.hasta||x.hasta>a.hasta)a.hasta=x.hasta;m.arca=a;save();renderFiscal((t.dataset.arca==='emit'?'Emitidos: ':'Recibidos: ')+x.n+' comprobantes, total '+money(x.tot)+', IVA '+money(x.iva)+'.');
+    }catch(err){renderFiscal('No se pudo leer: '+(err.message||err));}
+  };
+}
+function arcaNum(v){if(typeof v==='number')return v;let t=String(v==null?'':v).replace(/[^\d,.\-]/g,'');if(!t)return 0;const c=t.lastIndexOf(','),d=t.lastIndexOf('.');if(c>d)t=t.replace(/\./g,'').replace(',','.');else if(d>c&&c>=0)t=t.replace(/,/g,'');else if(c<0&&(t.match(/\./g)||[]).length>1)t=t.replace(/\./g,'');return Number(t)||0;}
+function arcaFecha(v){const z=n=>String(n).padStart(2,'0');if(v instanceof Date&&!isNaN(v))return v.getFullYear()+'-'+z(v.getMonth()+1)+'-'+z(v.getDate());if(typeof v==='number'&&v>20000&&v<80000)return new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10);const s=String(v||'').trim();let m=s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);if(m)return m[1]+'-'+z(m[2])+'-'+z(m[3]);m=s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);return m?m[3]+'-'+z(m[2])+'-'+z(m[1]):'';}
+async function arcaLeerArchivo(file){
+  if(typeof XLSX==='undefined')throw new Error('no cargó la librería de Excel, recargá la página');
+  let buf=new Uint8Array(await file.arrayBuffer()),name=file.name.toLowerCase();
+  if(name.endsWith('.zip')){const z=XLSX.CFB.read(buf,{type:'array'}),n=z.FileIndex.map((e,i)=>({e,p:z.FullPaths[i]})).find(x=>x.e.type===2&&/\.(csv|txt|xlsx?)$/i.test(x.p));if(!n)throw new Error('el .zip no tiene un CSV o Excel');buf=new Uint8Array(n.e.content);name=n.p.toLowerCase();}
+  if(!/\.(csv|txt)$/.test(name)){const wb=XLSX.read(buf,{type:'array',cellDates:true});return XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{header:1,raw:true,defval:''});}
+  let txt=new TextDecoder('utf-8').decode(buf);if(txt.includes('\uFFFD'))txt=new TextDecoder('windows-1252').decode(buf);
+  const ls=txt.replace(/^\uFEFF/,'').split(/\r?\n/).filter(l=>l.trim()),sep=(ls[0]||'').split(';').length>=(ls[0]||'').split(',').length?';':',';
+  return ls.map(l=>{const o=[];let c='',q=false;for(let i=0;i<l.length;i++){const h=l[i];if(q){if(h==='"'){if(l[i+1]==='"'){c+='"';i++;}else q=false;}else c+=h;}else if(h==='"')q=true;else if(h===sep){o.push(c);c='';}else c+=h;}o.push(c);return o;});
+}
+function arcaResumir(rows,ym){
+  const N=h=>String(h||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9%]+/g,' ').trim();
+  const hi=rows.findIndex(r=>{const n=r.map(N);return n.some(x=>x.includes('fecha'))&&n.some(x=>x.includes('tipo'))&&n.some(x=>/(^| )total$/.test(x));});
+  if(hi<0)throw new Error('tiene que ser el archivo de Mis Comprobantes');
+  const H=rows[hi].map(N),ix=f=>H.findIndex(f),all=f=>H.map((h,i)=>f(h)?i:-1).filter(i=>i>=0),uno=(...fs)=>{for(const f of fs){const r=all(f);if(r.length)return r;}return [];};
+  const cF=ix(h=>h.startsWith('fecha')),cT=ix(h=>h.startsWith('tipo')&&!h.includes('doc')&&!h.includes('cambio')),cTot=ix(h=>h==='imp total'||h==='importe total'||h==='total'),cC=ix(h=>h.includes('tipo cambio')||h.includes('tipo de cambio')),cM=ix(h=>h==='moneda');
+  const cN=uno(h=>h==='total neto gravado',h=>h==='imp neto gravado'||h==='neto gravado',h=>/neto grav/.test(h)&&!/no grav/.test(h)),cG=all(h=>/no grav/.test(h)),cI=uno(h=>h==='total iva',h=>h==='iva'||h==='imp iva',h=>/^iva \d/.test(h));
+  if(cF<0||cTot<0)throw new Error('faltan las columnas de fecha o total');
+  const o={n:0,tot:0,iva:0,neto:0,hasta:''};
+  rows.slice(hi+1).forEach(r=>{const f=arcaFecha(r[cF]);if(!f||f.slice(0,7)!==ym)return;const t=String(r[cT]||''),nc=/cr[eé]d/i.test(t)||[3,8,13,53,203,208,213].includes(parseInt(t,10));
+    let tc=cC>=0?arcaNum(r[cC]):1;const mo=cM>=0?String(r[cM]||'').trim().toUpperCase():'';if(!tc||mo==='PES'||mo==='$')tc=1;const sg=(nc?-1:1)*tc,sum=c=>c.reduce((a,i)=>a+arcaNum(r[i]),0);
+    o.tot+=sg*arcaNum(r[cTot]);o.iva+=sg*sum(cI);o.neto+=sg*(sum(cN)+sum(cG));o.n++;if(f>o.hasta)o.hasta=f;});
+  return o;
+}
+
 /* ---------- Render maestro ---------- */
 function renderAll(){renderPeriodos();renderDiario();renderAdmin();renderMensual();renderStats();renderAjustes();renderUsers();}
 
@@ -1670,7 +1864,7 @@ function switchView(v){
   if(v==='admin')renderAdmin();
   if(v==='mensual')renderMensual();
   if(v==='stats')renderStats();
-  if(v==='ajustes'){renderAjustes();renderUsers();copiaVista=null;pintarFaltantes();copiaLocal().then(listarCopias);}
+  if(v==='ajustes'){renderAjustes();renderUsers();copiaVista=null;pintarFaltantes();copiaLocal().then(listarCopias);syncProveedores();}
 }
 function addMovement(){
   if(!puedeCargar()){avisoSoloHoy();return;}
@@ -1680,16 +1874,19 @@ function addMovement(){
   const pago=Number(document.getElementById('mPago').value);
   const monto=parseNum(document.getElementById('mMonto').value);
   if(!monto){toast('Ingresá un monto');return;}
+  const detalle=document.getElementById('mDetalle').value.trim(),comprobante=document.getElementById('mComp').value;
+  const mas=Object.assign({},detalle?{detalle}:{},comprobante&&comprobante!=='Sin comprobante'?{comprobante}:{});
   const key=sessKey(cur.day,cur.sess);
   const s=getSession(key);
   if(editingMov!=null&&s.movimientos[editingMov]){
-    s.movimientos[editingMov]=Object.assign(s.movimientos[editingMov].id?{id:s.movimientos[editingMov].id}:{},{concepto,canal,nvta,pago,tipo:mTipo,monto});
+    s.movimientos[editingMov]=Object.assign(s.movimientos[editingMov].id?{id:s.movimientos[editingMov].id}:{},{concepto,canal,nvta,pago,tipo:mTipo,monto},mas);
     cancelMovEdit();toast('Movimiento actualizado');
   }else{
-    s.movimientos.push({concepto,canal,nvta,pago,tipo:mTipo,monto});
+    s.movimientos.push(Object.assign({concepto,canal,nvta,pago,tipo:mTipo,monto},mas));
   }
   document.getElementById('mNVta').value='';
   document.getElementById('mMonto').value='';
+  document.getElementById('mDetalle').value='';document.getElementById('mComp').value='Sin comprobante';
   save();renderDiario();
   document.getElementById('mMonto').focus();
 }
@@ -1700,6 +1897,7 @@ function startEditMov(i){
   document.getElementById('mCanal').value=m.canal||'';
   document.getElementById('mNVta').value=m.nvta||'';
   document.getElementById('mPago').value=m.pago;
+  document.getElementById('mDetalle').value=m.detalle||'';document.getElementById('mComp').value=m.comprobante||'Sin comprobante';
   mTipo=m.tipo;syncTipoUI();
   document.getElementById('mMonto').value=m.monto;
   editingMov=i;
@@ -1717,6 +1915,15 @@ function bind(){
   document.getElementById('addMov').onclick=addMovement;
   document.getElementById('mMonto').onkeydown=e=>{if(e.key==='Enter')addMovement();else if(e.key==='Escape'&&editingMov!=null){cancelMovEdit();document.getElementById('mMonto').value='';document.getElementById('mNVta').value='';renderDiario();}};
   document.getElementById('mNVta').onkeydown=e=>{if(e.key==='Enter')document.getElementById('mMonto').focus();};
+  document.getElementById('mDetalle').onkeydown=e=>{if(e.key==='Enter')addMovement();};
+  document.getElementById('inicioInputs').oninput=e=>{
+    const inp=e.target.closest('input[data-i]');if(!inp)return;
+    if(!puedeCargar()){avisoSoloHoy();return;}
+    const s=getSession(sessKey(cur.day,cur.sess));if(!s.inicio)s.inicio=blankDenoms();
+    s.inicio[inp.dataset.i]=parseNum(inp.value);save();renderDiario();
+    const n=document.querySelector('#inicioInputs input[data-i="'+inp.dataset.i+'"]');n.focus();n.setSelectionRange(n.value.length,n.value.length);
+  };
+  document.getElementById('notaTurno').oninput=e=>{if(!puedeCargar())return;getSession(sessKey(cur.day,cur.sess)).nota=e.target.value;save();};
 
   document.getElementById('movBody').onclick=e=>{
     const ed=e.target.closest('.edit');
@@ -1825,6 +2032,7 @@ function bind(){
     else if(cloudEnabled())cloudPull();
   });
   setInterval(copiaLocal,600000);
+  bindCtas();bindFiscal();
   document.getElementById('copiaVer').onclick=async()=>{const el=document.getElementById('copiaRes');el.innerHTML='<div class="empty">Leyendo…</div>';let c=null;try{c=await leerCopia();}catch(e){}if(!c||!c.periodos){copiaVista=null;el.innerHTML='<div class="empty">No se pudo leer esa copia</div>';return;}copiaVista=faltantes(c);pintarFaltantes();};
   document.getElementById('copiaBajar').onclick=async()=>{let c=null;try{c=await leerCopia();}catch(e){}if(!c){toast('No se pudo leer esa copia');return;}const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(c)],{type:'application/json'}));a.download='caja_sexshop_'+document.getElementById('copiaSel').value.slice(2).replace(/[^\w-]/g,'_')+'.json';a.click();};
   document.getElementById('copiaRes').onclick=e=>{const b=e.target.closest('[data-rec]');if(b)recuperar(Number(b.dataset.rec));};
@@ -1867,22 +2075,22 @@ function exportXlsx(){
   XLSX.utils.book_append_sheet(wb,wsMes,'Mes');
 
   // Hoja Movimientos (todas las turnos, plano)
-  const mov=[['Día','Turno','Concepto','Canal','N° Vta','Forma de pago','Entrada','Salida']];
+  const mov=[['Día','Turno','Concepto','Canal','N° Vta','Forma de pago','Entrada','Salida','Detalle','Comprobante']];
   orderedKeys().forEach(k=>{
     const s=state.sessions[k];if(!s||!s.movimientos.length)return;
     const day=k.slice(0,-1),sess=k.slice(-1);
-    s.movimientos.forEach(mv=>mov.push([day,sess,mv.concepto,mv.canal||'',mv.nvta||'',PAYMENTS[mv.pago],mv.tipo==='E'?mv.monto:'',mv.tipo==='S'?mv.monto:'']));
+    s.movimientos.forEach(mv=>mov.push([day,sess,mv.concepto,mv.canal||'',mv.nvta||'',PAYMENTS[mv.pago],mv.tipo==='E'?mv.monto:'',mv.tipo==='S'?mv.monto:'',mv.detalle||'',mv.comprobante||'']));
   });
   const wsMov=XLSX.utils.aoa_to_sheet(mov);
   wsMov['!cols']=[{wch:6},{wch:7},{wch:22},{wch:12},{wch:9},{wch:16},{wch:12},{wch:12}];
   XLSX.utils.book_append_sheet(wb,wsMov,'Movimientos');
 
   // Hoja Arqueo
-  const arq=[['Turno','Caja inicial','Ingresos efvo','Egresos efvo','Esperado','Contado','Diferencia']];
+  const arq=[['Turno','Caja inicial','Ingresos efvo','Egresos efvo','Esperado','Contado','Diferencia','Dif. apertura','Notas']];
   orderedKeys().forEach(k=>{
     const s=state.sessions[k];if(!s||(!s.movimientos.length&&denomTotal(s.cierre||{})===0))return;
     const c=calcSession(k);
-    arq.push([k,c.cajaIni,c.ingEfvo,c.egrEfvo,c.esperado,c.contado,c.arqueado?c.dif:'sin arqueo']);
+    arq.push([k,c.cajaIni,c.ingEfvo,c.egrEfvo,c.esperado,c.contado,c.arqueado?c.dif:'sin arqueo',c.difIni===null?'sin contar':c.difIni,s.nota||'']);
   });
   const wsArq=XLSX.utils.aoa_to_sheet(arq);
   wsArq['!cols']=[{wch:8},{wch:13},{wch:13},{wch:13},{wch:13},{wch:13},{wch:13}];
