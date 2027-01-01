@@ -1870,10 +1870,10 @@ function arcaResumir(rows,ym){
   if(hi<0)throw new Error('tiene que ser el archivo de Mis Comprobantes');
   const H=rows[hi].map(N),ix=f=>H.findIndex(f),all=f=>H.map((h,i)=>f(h)?i:-1).filter(i=>i>=0),uno=(...fs)=>{for(const f of fs){const r=all(f);if(r.length)return r;}return [];};
   const cF=ix(h=>h.startsWith('fecha')),cT=ix(h=>h.startsWith('tipo')&&!h.includes('doc')&&!h.includes('cambio')),cTot=ix(h=>h==='imp total'||h==='importe total'||h==='total'),cC=ix(h=>h.includes('tipo cambio')||h.includes('tipo de cambio')),cM=ix(h=>h==='moneda');
-  const cN=uno(h=>h==='total neto gravado',h=>h==='imp neto gravado'||h==='neto gravado',h=>/neto grav/.test(h)&&!/no grav/.test(h)),cG=all(h=>/no grav/.test(h)),cI=uno(h=>h==='total iva',h=>h==='iva'||h==='imp iva',h=>/^iva \d/.test(h));
+  const cN=uno(h=>h==='total neto gravado'||h==='imp neto gravado total'||h==='neto gravado total',h=>h==='imp neto gravado'||h==='neto gravado',h=>/neto grav/.test(h)&&!/no grav/.test(h)),cG=all(h=>/no grav/.test(h)),cI=uno(h=>h==='total iva',h=>h==='iva'||h==='imp iva',h=>/^iva \d/.test(h));
   if(cF<0||cTot<0)throw new Error('faltan las columnas de fecha o total');
   const o={n:0,tot:0,iva:0,neto:0,hasta:''};
-  rows.slice(hi+1).forEach(r=>{const f=arcaFecha(r[cF]);if(!f||f.slice(0,7)!==ym)return;const t=String(r[cT]||''),nc=/cr[eé]d/i.test(t)||[3,8,13,53,203,208,213].includes(parseInt(t,10));
+  rows.slice(hi+1).forEach(r=>{const f=arcaFecha(r[cF]);if(!f||f.slice(0,7)!==ym)return;const t=String(r[cT]||''),nc=/cr[eé]d/i.test(t)||[3,8,13,53,203,208,213,111,112,113].includes(parseInt(t,10));
     let tc=cC>=0?arcaNum(r[cC]):1;const mo=cM>=0?String(r[cM]||'').trim().toUpperCase():'';if(!tc||mo==='PES'||mo==='$')tc=1;const sg=(nc?-1:1)*tc,sum=c=>c.reduce((a,i)=>a+arcaNum(r[i]),0);
     o.tot+=sg*arcaNum(r[cTot]);o.iva+=sg*sum(cI);o.neto+=sg*(sum(cN)+sum(cG));o.n++;if(f>o.hasta)o.hasta=f;});
   return o;
